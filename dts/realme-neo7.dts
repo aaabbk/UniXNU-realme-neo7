@@ -5,7 +5,7 @@
 /*
  * UniXNU board description for the realme Neo7 (RMX5060 / RE6022L1, MT6989).
  *
- * Values are copied from /root/XNU/dts/live.dts and 文档/02-硬件与固件事实.md.
+ * Values are copied from /root/XNU/dts/live.dts and 文档/YukinoXNU/02-硬件与固件事实.md.
  * This file is the format 2 hardware input for the ADT generator and a reviewable
  * board record; the firmware FDT for the boot image comes from uefi-realme-neo7 (M2).
  *

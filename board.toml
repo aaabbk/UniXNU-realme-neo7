@@ -44,7 +44,7 @@ include_dirs = ["soc:dts"]
 
 [userdata]
 # Existing GPT entry `xnu`: first = 102,871,040, blocks = 22,020,088 (4 KiB LBAs),
-# carved from the tail of userdata; see 文档/02 and 文档/11 §4.2/§5.2.2.
+# carved from the tail of userdata; see 文档/YukinoXNU/02 and 文档/YukinoXNU/11 §4.2/§5.2.2.
 first_lba = 102871040
 last_lba = 124891127
 lba_bytes = 4096

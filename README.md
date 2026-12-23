@@ -32,10 +32,10 @@ reference. Its 279-site prelink fixture and `collection.img` are not imported.
 | --- | --- | --- |
 | SoC / DRAM | MT6989, 0x40000000, 16 GiB | `/root/XNU/dts/live.dts` `memory@40000000` |
 | CPUs | 8 × MT6989, affinities 0x0–0x700, 13 MHz timer, GICv3 | `dts/live.dts` `/cpus`; `UniXNU-mt6989-common` `dts/mt6989.dtsi` |
-| UFS | host `0x112b0000` + `0x2a00`, syscon `0x112b8000` / `0x112bb000` | `dts/live.dts`; 文档/02 |
-| Panel | 1264×2780 @120 Hz, DSI0 `0x1420a000`, framebuffer `0xfd72f000` + `0x28d0000` | 文档/02; `dts/live.dts` |
-| Keys | MT6363 power/volume-up, volume-down on GPIO 11, KPD `0x1c00e000` | `YukinoXNU/devices/realme/RE6022L1/input/input.c`; 文档/02 |
-| xnu partition | first `102,871,040`, last `124,891,127`, 4 KiB LBAs | 文档/02 §分区; 文档/11 §4.2/§5.2.2 |
+| UFS | host `0x112b0000` + `0x2a00`, syscon `0x112b8000` / `0x112bb000` | `dts/live.dts`; 文档/YukinoXNU/02 |
+| Panel | 1264×2780 @120 Hz, DSI0 `0x1420a000`, framebuffer `0xfd72f000` + `0x28d0000` | 文档/YukinoXNU/02; `dts/live.dts` |
+| Keys | MT6363 power/volume-up, volume-down on GPIO 11, KPD `0x1c00e000` | `YukinoXNU/devices/realme/RE6022L1/input/input.c`; 文档/YukinoXNU/02 |
+| xnu partition | first `102,871,040`, last `124,891,127`, 4 KiB LBAs | 文档/YukinoXNU/02 §分区; 文档/YukinoXNU/11 §4.2/§5.2.2 |
 
 ## Resolve and inspect
 
