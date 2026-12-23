@@ -8,7 +8,10 @@ CONFIG_XNU_ARM64_16K_PAGES=y
 # resolved build configuration.
 CONFIG_XNU_OWNER_DATA_VOLUME_UUID="00000000-0000-0000-0000-000000000000"
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=n
-CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
+# The source corecrypto provider carries the FIPS HMAC field XnuPrelink seals in
+# the kernel entry header. At runtime it starts the original corecrypto when the
+# prelinked kernel collection provides one.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
 CONFIG_XNU_DT_PANIC_REGION=y
 CONFIG_XNU_ARMVIRT_PLATFORM=n
 CONFIG_XNU_ARM_DT_PLATFORM=y
