@@ -67,8 +67,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Cache the Linux XNU toolchain
-        uses: actions/cache@v4
+      - name: Restore the Linux XNU toolchain
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
         with:
           path: .cache/unixnu-linux
           # This is a custom LLVM build, not the official prebuilt LLVM:
@@ -78,14 +79,16 @@ jobs:
           key: unixnu-linux-toolchain-v1-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
 
       - name: Install ccache
+        id: ccache-install
         run: |
           set -eu
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ccache
           ccache --version | head -1
 
-      - name: Cache ccache for the Linux XNU clang build
-        uses: actions/cache@v4
+      - name: Restore ccache for the Linux XNU clang build
+        id: ccache-cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
@@ -93,6 +96,7 @@ jobs:
             ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install the Linux XNU toolchain
+        id: xnu-toolchain
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
           # LLVM is unpacked under $TMPDIR (/var/tmp), outside the checkout.
@@ -121,13 +125,22 @@ jobs:
           test -x "$prefix/bin/lzfse"
           test -x "$prefix/CommandLineTools/usr/bin/ld"
 
-      - name: Cache the prebuilt LLVM toolchain
-        uses: actions/cache@v4
+      - name: Save the Linux XNU toolchain
+        if: always() && steps.xnu-toolchain.outcome == 'success' && steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/unixnu-linux
+          key: unixnu-linux-toolchain-v1-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
+
+      - name: Restore the prebuilt LLVM toolchain
+        id: llvm-cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/llvm
           key: llvm-23.1.8-Linux-X64
 
       - name: Install the latest prebuilt LLVM
+        id: prebuilt-llvm
         run: |
           set -eu
           if [ ! -d "$RUNNER_TEMP/llvm" ]; then
@@ -154,6 +167,13 @@ jobs:
           echo "CLANG_BIN=$RUNNER_TEMP/edk2-clang/" >> "$GITHUB_ENV"
           "$LLVM_BIN/clang" --version | head -1
           "$LLVM_BIN/lld-link" --version | head -1
+
+      - name: Save the prebuilt LLVM toolchain
+        if: always() && steps.prebuilt-llvm.outcome == 'success' && steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-23.1.8-Linux-X64
 
       - name: Platform seed
         id: seed
@@ -207,6 +227,12 @@ jobs:
             --unixnu ../UniXNU \
             --data-ramdisk ../seed/data.dbr
 
+      - name: Show ccache statistics
+        if: always() && steps.ccache-install.outcome == 'success'
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+        run: ccache -s
+
       - name: Show boot image receipt
         if: success()
         run: |
@@ -250,3 +276,10 @@ jobs:
           if-no-files-found: ignore
           path: |
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/logs/
+
+      - name: Save ccache
+        if: always() && steps.ccache-install.outcome == 'success' && steps.ccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
