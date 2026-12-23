@@ -52,9 +52,18 @@ jobs:
       - name: Install the macOS toolchain
         run: |
           set -eu
-          brew install llvm lld dtc
-          LLVM_BIN="$(brew --prefix llvm)/bin"
-          LLD_BIN="$(brew --prefix lld)/bin"
+          # The macos-15-intel runner ships Homebrew llvm@20. Use it instead of
+          # building the current llvm formula from source.
+          LLVM_PREFIX="$(brew --prefix llvm@20 2>/dev/null || echo /usr/local/opt/llvm@20)"
+          if [ ! -x "$LLVM_PREFIX/bin/clang" ]; then
+            brew install llvm@20
+          fi
+          LLD_PREFIX="$(brew --prefix lld@20 2>/dev/null || echo /usr/local/opt/lld@20)"
+          if [ ! -x "$LLD_PREFIX/bin/lld-link" ]; then
+            brew install lld@20
+          fi
+          LLVM_BIN="$LLVM_PREFIX/bin"
+          LLD_BIN="$LLD_PREFIX/bin"
           echo "$LLVM_BIN" >> "$GITHUB_PATH"
           echo "$LLD_BIN" >> "$GITHUB_PATH"
           mkdir -p "$RUNNER_TEMP/edk2-clang"
