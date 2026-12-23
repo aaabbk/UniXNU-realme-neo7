@@ -1,0 +1,101 @@
+schema_version = 2
+
+# UniXNU device repository for the realme Neo7 (RMX5060 / RE6022L1), MediaTek MT6989.
+# Format 2: board identity, SoC source, component selection, DTS entry, payload/ADT inputs
+# and packaging contract. No UEFI checkout exists yet; [firmware] stays pending until M2.
+
+[board]
+example = false
+name = "realme-neo7"
+soc = "MT6989"
+soc_source = "mt6989"
+os_profile = "ipados-27.0.1-24A446"
+description = "realme Neo7 (RMX5060 / RE6022L1, MT6989, 16 GiB) UniXNU UEFI port"
+kit = "realme-neo7"
+
+[arch]
+# Target: 16 KiB CPU + 4 KiB GPU SMMU page tables.
+# Gate: profiles/arch/arm64e/profile.toml currently ships page_size = 4096. This override and
+# configs/realme-neo7_defconfig (CONFIG_XNU_ARM64_16K_PAGES=y) must be confirmed against the
+# resolved status and the built kernel before any boot attempt (see porting.toml memory area).
+page_size = 16384
+
+[components]
+# First list: bring-up minimum only. No storage/display/input/GPU components yet (M4/M5).
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "RamBlock",
+  "AppleKeyStoreState",
+  "VerifiedRoot",
+  "XnuPrelink",
+  "DarwinBoot",
+]
+
+[kernel]
+defconfig = "realme-neo7_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+
+[device_tree]
+source = "device:dts/realme-neo7.dts"
+include_dirs = ["soc:dts"]
+
+[userdata]
+# Existing GPT entry `xnu`: first = 102,871,040, blocks = 22,020,088 (4 KiB LBAs),
+# carved from the tail of userdata; see 文档/02 and 文档/11 §4.2/§5.2.2.
+first_lba = 102871040
+last_lba = 124891127
+lba_bytes = 4096
+
+[firmware]
+# M2: the board UEFI repository (uefi-realme-neo7) does not exist yet. Fill these fields from
+# that repository before any firmware build; do not invent DSC/FD paths.
+# config = "realme-neo7"
+# dsc = "Platforms/Realme/realme-neo7Pkg/realme-neo7.dsc"
+# fd = "Build/realme-neo7Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+# packages = ["{uefi}", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
+
+[bootimg]
+# The firmware DTB that the boot image carries is produced by uefi-realme-neo7 (M2/M3).
+
+[bootimg.image]
+# Android boot header v4 with the UEFI-chunked payload embedded in the kernel image.
+header_version = 4
+embed_ramdisk_in_kernel = true
+ramdisk_compression = "uefi-chunks"
+
+[firmware.defines]
+# Pending M2; keep in sync with the UEFI checkout.
+# DEVICE_MODEL = "realme-neo7"
+
+[payload]
+volume = "UNIXNU"
+size_mib = 192
+loader = "firmware"
+title = "realme-neo7 UniXNU"
+timeout = 3
+kernel_args = ["-v", "serial=3"]
+
+[payload.runtime]
+# Values for the runtime payload inputs; verified against the OS profile during M3.
+target = "ios27"
+build = "24A446"
+gpu_backend = "native"
+data_gib = 64
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache"]
+
+[payload.adt]
+# iPadOS 27 chip ID; unique_chip_id stays required so CI/scripts must pass a seed.
+chip_id = "8142"
+unique_chip_id = "required"
+# M3: owned_memory_size (16 GiB board, not rothko's 8 GiB) is decided from the
+# firmware memory map and the reserved regions before the first XNU handoff.
+# M4: root_match_volume_uuid comes from the root image chosen for the iPhone iOS 27 profile.
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-27.0.1-24A446" = "realme-neo7_defconfig"

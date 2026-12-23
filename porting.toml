@@ -1,0 +1,206 @@
+schema_version = 1
+
+[device]
+name = "realme-neo7"
+soc = "MT6989"
+os_profile = "ipados-27.0.1-24A446"
+summary = "realme Neo7 (RMX5060 / RE6022L1, MT6989, 16 GiB) UniXNU UEFI port. The format 2 device repository and its inputs are created; no kernel/UEFI build, no device run and no hardware claim yet."
+
+[[area]]
+id = "configuration"
+status = "implemented"
+components = ["ArmDTPlatform", "XnuPrelink"]
+paths = ["board.toml", "feeds.toml", "configs/**", "dts/**", "patches/xnu/series", "unixnu.lock", ".github/**", ".gitignore"]
+inputs = ["MT6989 board identity, eight CPUs, 16 GiB DRAM, UFS, panel and key facts from /root/XNU/dts/live.dts and 文档/02-硬件与固件事实.md.", "Shared MT6989 CPU/PSCI/GICv3/timer source at woaphone/UniXNU-mt6989-common commit 1e38ac7b45376680024d5da1217a9d6d7d463215, the same pin UniXNU-rothko uses.", "Official ipados-27.0.1-24A446 OS profile with the xnu-12377.121.6 arm64e base and its prelink/ADT inputs."]
+configuration = ["board.toml selects the realme-neo7 board, soc_source = mt6989, the ipados-27.0.1-24A446 profile, device:dts/realme-neo7.dts and the first bring-up component list.", "board.toml [arch] page_size = 16384 overrides the arm64e profile's page_size = 4096; configs/realme-neo7_defconfig sets CONFIG_XNU_ARM64_16K_PAGES=y.", "feeds.toml pins the MT6989 common source; config_fragments and patch_series keep the arch/soc/os/device order. The board patch series is intentionally empty."]
+procedure = ["Run unixnu defconfig realme-neo7_defconfig -D ../UniXNU-realme-neo7 from the UniXNU checkout.", "Run unixnu fetch, unixnu status --json and unixnu tree, then python3 scripts/porting-record.py check --device ../UniXNU-realme-neo7."]
+findings = ["This repository replaces the YukinoXNU LK route for the XNU/UEFI path; the v234 LK image stays as the rollback and is not modified.", "The v234 LK artifacts and its 279-site prelink fixture are not imported; the format 2 XnuPrelink/OS profile path is used instead.", "The device name is normalized to realme-neo7 because resource records require a [a-z0-9-]+ device name; the display title stays Realme Neo7."]
+completion = ["All source pins resolve, the resolved profile/components/patch order match the board contract, and the record checker reports every area."]
+limits = ["The UEFI repository uefi-realme-neo7 does not exist yet; [firmware] in board.toml is pending.", "No kernel, payload or boot image has been built and nothing has been run on the device."]
+next_action = ["Confirm the resolved 16 KiB page size from unixnu status, then create uefi-realme-neo7 for M2."]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Format 2 board identity, SoC source, component list, DTS entry, userdata geometry and payload inputs are present." },
+  { kind = "source", reference = "feeds.toml", result = "MT6989 common source URL and 40-character commit pin are recorded." },
+]
+
+[[area]]
+id = "firmware"
+status = "planned"
+components = ["DarwinBoot"]
+paths = ["proprietary-files.txt", "local.toml.example"]
+inputs = ["A board UEFI repository (planned name uefi-realme-neo7) with BootShim, UEFI FD, GOP/SimpleTextIn, UniXNURamDiskDxe, DiskIoDxe and FAT support.", "BootShim base/size, stock-compatible boot image envelope and the firmware DTB for bootimg.", "UEFI log channel: screen/GOP or serial; decide before the first fastboot boot."]
+configuration = ["board.toml [firmware] fields are commented out until the checkout exists; [firmware.defines], [bootimg] and [payload] loader = firmware are recorded as intent.", "Development boot is fastboot boot only; no partition is written during M0-M5."]
+procedure = ["M2: create uefi-realme-neo7 from the same-SoC reference, integrate UniXNU/DarwinBoot/UniXNURamDiskDxe and build an FD.", "Record the FD size/hash, BootShim FD_BASE/FD_SIZE, DTB and image hash before any device run."]
+findings = ["The firmware must not initialize or write UFS; payload input comes from the FDT initrd path (plan D5).", "rothko's UEFI history includes an unresolved BROM-only incident, so any firmware candidate is treated as unverified until its own review."]
+completion = ["A reviewed firmware revision builds, appears on screen or serial, enters UniXNU and hands off to DarwinBoot with the documented memory contract."]
+limits = ["No UEFI checkout, FD or firmware FDT exists yet.", "The board's serial/QR log path has not been identified."]
+next_action = ["Create uefi-realme-neo7 and fill board.toml [firmware] from that repository; then write the first boot image contract."]
+evidence = []
+
+[[area]]
+id = "cpu"
+status = "planned"
+components = ["ArmCpu"]
+paths = ["dts/realme-neo7.dts", "configs/realme-neo7_defconfig"]
+inputs = ["Eight MT6989 CPUs with MPIDR affinities 0x0-0x700 from dts/live.dts, GICv3 at 0xc400000, 13 MHz architectural timer and PSCI method smc.", "Shared resource definitions in UniXNU-mt6989-common dts/mt6989.dtsi and soc.toml."]
+configuration = ["dts/realme-neo7.dts includes mt6989.dtsi; the board defconfig keeps CONFIG_XNU_ARMCPU=y and CONFIG_XNU_NATIVE_ARCH_TIMER=y.", "The board payload schedule starts at one processor (plan D6) until PSCI affinity is verified."]
+procedure = ["M3: build the kernel, capture the CPU entry checkpoint, console output and the timer interrupt, then extend to the other CPUs only after the PSCI/affinity check."]
+findings = ["The MT6989 common source describes the same eight affinity values that dts/live.dts exposes; this is shared SoC data, not a device verification of PSCI on this board.", "The old LK path only enabled one CPU; rothko's eight-core result is not evidence for this phone."]
+completion = ["The boot CPU reaches the XNU entry checkpoint, timer interrupts fire, and every further enabled CPU starts only after the PSCI map is confirmed."]
+limits = ["No CPU affinity, GIC or timer result has been captured on this device in the UniXNU path."]
+next_action = ["After the M3 single-core entry works, verify the PSCI affinity map from device output before enabling the remaining CPUs."]
+evidence = []
+
+[[area]]
+id = "memory"
+status = "planned"
+components = ["RamBlock"]
+paths = ["dts/realme-neo7.dts", "configs/realme-neo7_defconfig", "board.toml"]
+inputs = ["DRAM: 0x40000000, 16 GiB (live.dts memory@40000000 reg 0x0 0x40000000 0x4 0x0).", "Regions that must not be touched: BL31 0x48800000+0x200000, crypto_hw 0x48401000+0x1000, TEE 0x70000000+0x5f00000, pstore 0x48090000+0xe0000, framebuffer 0xfd72f000+0x28d0000.", "Owned-memory policy for the 16 GiB board; rothko's 8 GiB value does not apply."]
+configuration = ["dts/realme-neo7.dts records the DRAM range and the reserved-memory nodes; board.toml [arch] page_size = 16384 and the defconfig sets CONFIG_XNU_ARM64_16K_PAGES=y.", "payload.adt.owned_memory_size and any excluded-range table stay unset until M3."]
+procedure = ["M3: set owned_memory_size from the firmware memory map, generate the ADT, and check the 16 KiB kernel page shift against the built kernel.", "Compare the resolved page size with profiles/arch/arm64e/profile.toml, which currently says 4096."]
+findings = ["The arm64e profile's page_size = 4096 conflicts with the documented 16 KiB default; the board override is the first gate (plan D2).", "The device has 16 GiB, not rothko's 8 GiB; rothko's owned-memory size must not be copied."]
+completion = ["The declared memory and reserved ranges are represented in the ADT, page tables are built for the selected size, and the kernel page size is 16 KiB unless the owner approves a 4 KiB fallback."]
+limits = ["No owned-memory window, DMA range or SMMU ownership has been decided or observed.", "16 KiB is requested but not yet confirmed against a built kernel."]
+next_action = ["Read the resolved [arch] page_size and CONFIG_XNU_ARM64_16K_PAGES from unixnu status; stop and report if the arm64e path only supports 4 KiB."]
+evidence = []
+
+[[area]]
+id = "storage"
+status = "planned"
+components = ["SoftwareAES", "AppleKeyStoreState", "VerifiedRoot"]
+paths = ["dts/realme-neo7.dts", "board.toml", "package/**"]
+inputs = ["MT6989 UFS host at 0x112b0000 + 0x2a00 with syscon 0x112b8000 / 0x112bb000.", "Existing GPT entry xnu: first 102,871,040, last 124,891,127 (4 KiB LBAs); SHNGROOT manifest and OS/SystemOS/App windows from the previous route.", "Root image currently built for iPhone iOS 27 with the existing SHNGROOT layout; the eventual OS identity is still a pending decision."]
+configuration = ["board.toml [userdata] records the xnu partition geometry; no NativeMtkUfs component is selected yet (M4).", "The first storage step is read-only: root-window OS, no writable Data/Log."]
+procedure = ["M4: compare rothko's NativeMtkUfs requirements (GPT name, window lookup, root UUID) with this layout, add the component and the read-only policy, then verify window selection and root matching."]
+findings = ["The xnu partition was carved from the tail of userdata and already holds the previous route's SHNGROOT root image; the new route must adapt to it without repartitioning.", "The old route's NativeAES/NativeRamBlock wiring is not carried over; SoftwareAES, AppleKeyStoreState and VerifiedRoot come from the UniXNU catalog."]
+completion = ["NativeMtkUfs publishes the xnu partition, the OS window is selected read-only, the configured root volume matches, and no write escapes the declared windows."]
+limits = ["No storage component is selected or built in the UniXNU path.", "The root match UUID and the final iOS 27 identity/root are undecided."]
+next_action = ["Read UniXNU-rothko NativeMtkUfs window/GPT requirements and 本机源码/解压/ufs before changing any storage config."]
+evidence = []
+
+[[area]]
+id = "display"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["Panel 1264x2780 @120 Hz, 32 bpp, from 文档/02-硬件与固件事实.md.", "DSI0 0x1420a000, seven display banks from the LK display resources, framebuffer mblock 0xfd72f000 (0x28d0000).", "GOP handoff from the UEFI firmware."]
+configuration = ["dts/realme-neo7.dts records display geometry, DSI0 and the framebuffer reservation; no GopFramebuffer or NativeMobileDisplay component is selected in the first list."]
+procedure = ["M5: add the display component only after the UEFI GOP handoff exists, then capture one known frame and check geometry/stride against the live.dts values."]
+findings = ["The LK display path was verified on this device, but LK code and its framebuffer ownership cannot be compiled into UEFI/XNU.", "rothko's panel and layer addresses are not this board's facts."]
+completion = ["A known frame appears with correct geometry and colors from the UEFI GOP handoff and XNU presentation continues afterwards."]
+limits = ["No display component, GOP handoff or device observation in the UniXNU path."]
+next_action = ["After M2 boot, capture the GOP framebuffer base/size and compare it with 0xfd72f000."]
+evidence = []
+
+[[area]]
+id = "input"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["PMIC MT6363 power/volume-up, volume-down on GPIO pin 11.", "Keypad 0x1c00e000 and PMIF 0x1cc04000 from the previous LK input code.", "UEFI SimpleTextIn or a NativeHidInput path for menu input."]
+configuration = ["dts/realme-neo7.dts records the keypad address; no input component is selected in the first list."]
+procedure = ["M5: choose UEFI menu input first, then add scripted key events; touch is a separate task."]
+findings = ["The LK input driver's key facts are reference material only; the UEFI boot menu does not share its framebuffer or key state."]
+completion = ["Menu navigation and the declared physical keys produce the expected events."]
+limits = ["No input component or device observation in the UniXNU path; the touch controller is not identified in the current plan."]
+next_action = ["Verify the volume-down GPIO route in the UEFI environment after M2."]
+evidence = []
+
+[[area]]
+id = "gpu"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["MT6989 GPU, SMMU, firmware and Metal client inputs are not inventoried for this board yet."]
+configuration = ["No GPU component is selected; the target page tables still keep 4 KiB GPU SMMU pages."]
+procedure = ["Inventory the stock GPU firmware and SMMU ownership before selecting a driver."]
+findings = ["The first bring-up does not use the GPU; the LK route did not implement it either."]
+completion = ["A selected GPU driver renders and presents a known image through the Metal client."]
+limits = ["No GPU source, firmware or device result is recorded."]
+next_action = ["After userland works, inventory the MT6989 GPU firmware and SMMU streams."]
+evidence = []
+
+[[area]]
+id = "network"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["MT6989/M6881 Wi-Fi and Bluetooth transport, firmware and calibration inputs are not inventoried yet."]
+configuration = ["No network component is selected."]
+procedure = ["Identify the bus, firmware, interrupts and DMA before selecting a component."]
+findings = ["No network work belongs to the first bring-up."]
+completion = ["Scanning, association and sustained traffic pass with the selected firmware."]
+limits = ["No bus contract, firmware source or XNU service is identified."]
+next_action = ["Record the Wi-Fi/Bluetooth firmware and bus from 本机源码 and the stock DTB."]
+evidence = []
+
+[[area]]
+id = "cellular"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["Modem firmware, EFS/NV and control path for the realme Neo7 are not inventoried."]
+configuration = ["No cellular component is selected."]
+procedure = ["Confirm whether modem support is in scope before selecting a protocol stack."]
+findings = ["The first bring-up and the previous LK route do not implement a modem service."]
+completion = ["If in scope, firmware/control/data path and registration pass; otherwise document the exclusion."]
+limits = ["No modem implementation and no scope decision yet."]
+next_action = ["Record a not-applicable decision or inventory the modem interface before implementation."]
+evidence = []
+
+[[area]]
+id = "audio"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["MT6989 audio DSP, codec, clocks and route inputs are not inventoried."]
+configuration = ["No audio component is selected."]
+procedure = ["Inventory the audio DSP/codec and one playback/capture route before selecting a component."]
+findings = ["No audio work belongs to the first bring-up."]
+completion = ["Declared routes carry playback and capture with correct start/stop behavior."]
+limits = ["No audio source, firmware or device result is recorded."]
+next_action = ["Collect the stock audio DT, firmware and routes."]
+evidence = []
+
+[[area]]
+id = "power"
+status = "planned"
+components = []
+paths = ["dts/realme-neo7.dts"]
+inputs = ["MT6363/MT6373 PMIC rails, battery gauge, thermal and reset/sleep controls are not inventoried."]
+configuration = ["No power component is selected."]
+procedure = ["Inventory PMIC rails and the battery backend before selecting a component."]
+findings = ["The previous LK route did not publish a battery or sleep service."]
+completion = ["Declared power controls and battery readings match observations and each claimed sleep/resume transition restores dependent peripherals."]
+limits = ["No power source or device result is recorded."]
+next_action = ["Read the PMIC and gauge facts from 本机源码 before adding any power component."]
+evidence = []
+
+[[area]]
+id = "packaging"
+status = "planned"
+components = ["XnuPrelink", "DarwinBoot"]
+paths = ["scripts/**", "package/**", "board.toml", "unixnu.lock", "*.toml.example"]
+inputs = ["iPadOS 27.0.1 / 24A446 kernelcache and prelink inputs come from the OS profile; the board provides chip ID and the unique-chip-id requirement.", "Payload FAT volume 192 MiB with header v4 embedded payload.", "The UEFI checkout and the 8-hex-digit platform seed are outside the repository."]
+configuration = ["board.toml [package] unixnu = ../UniXNU and [package.defconfig] map ipados-27.0.1-24A446 to realme-neo7_defconfig.", "scripts/package.sh is the official device packaging wrapper; package/ currently only reserves the kit directory."]
+procedure = ["M3: run scripts/package.sh --dry-run --os 27 --page-size 16k --gpu-backend native, then the full build on macOS CI.", "Record every output path, size and sha256 outside Git."]
+findings = ["Official XNU/UEFI builds run only on macOS with Apple toolchain; this aarch64 Linux host only does static resolution.", "The format 2 payload path uses the shared ADT generator, so the old 279-site fixture and collection.img are not used."]
+completion = ["Kernel, prelink, firmware, payload and boot image build reproducibly with recorded hashes."]
+limits = ["No build has been attempted; the UEFI checkout, IPSW/root inputs and the macOS build environment are pending."]
+next_action = ["Run scripts/package.sh --dry-run once the firmware section is filled."]
+evidence = []
+
+[[area]]
+id = "diagnostics"
+status = "planned"
+components = []
+paths = ["docs/**", "unixnu.lock"]
+inputs = ["UEFI screen/GOP or serial log channel; XNU unixnu log ring or pmsg once XNU starts.", "Device-side evidence names (image hash, source revision, last completed checkpoint)."]
+configuration = ["No new log channel is chosen yet; board.toml keeps the minimal kernel_args -v serial=3."]
+procedure = ["Decide the UEFI log channel before the first fastboot boot; record image/source hashes and the last completed checkpoint for every attempt."]
+findings = ["The old LK sticky-slot logs and read-xnu-log.sh belong to the v234 rollback and are not assumed to exist in the UniXNU path.", "No device log exists for this repository yet."]
+completion = ["Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result."]
+limits = ["No device run, log or verification record yet."]
+next_action = ["Write docs/verification.md with the first host check result, then add the first device observation when available."]
+evidence = []

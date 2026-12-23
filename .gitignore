@@ -1,0 +1,14 @@
+# Generated output, local overrides and proprietary inputs.
+/out/
+/build/
+/.cache/
+/local.toml
+/build.local.toml
+__pycache__/
+*.pyc
+.DS_Store
+*.img
+*.fd
+*.ipsw
+*.dmg
+*.bin

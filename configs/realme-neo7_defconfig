@@ -1,0 +1,19 @@
+# realme Neo7 (RMX5060 / RE6022L1) kernel configuration, paired with patches/xnu/series.
+# Target: 16 KiB CPU pages + 4 KiB GPU SMMU pages (hybrid). The arm64e profile currently
+# ships page_size = 4096, so the 16 KiB gate is board.toml [arch] page_size = 16384 plus
+# CONFIG_XNU_ARM64_16K_PAGES=y below; both must match the resolved status and the built kernel.
+CONFIG_XNU_ARM64_16K_PAGES=y
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=n
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_DT_PANIC_REGION=y
+CONFIG_XNU_ARMVIRT_PLATFORM=n
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
+# No display, input or GPU transport in the first bring-up list.
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=n
+CONFIG_XNU_NATIVE_ADRENO=n
+# Storage is added in M4 (NativeMtkUfs).
+# CONFIG_XNU_NATIVE_UFS is not set

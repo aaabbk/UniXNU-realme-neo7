@@ -1,0 +1,80 @@
+# UniXNU-realme-neo7
+
+Device repository for the realme Neo7 (RMX5060 / RE6022L1, MediaTek MT6989 / Dimensity 9300, 16 GiB).
+It follows UniXNU's [Port a device](https://unixnu.com/porting/) and
+[device repository](https://unixnu.com/porting/device-repository) format 2.
+
+**State (2026-12-23):** repository created; format 2 inputs, DTS, defconfig and porting record
+exist. No kernel/UEFI build, no boot image and no device run yet. The UEFI repository
+(`uefi-realme-neo7`) does not exist, and `board.toml [firmware]` is intentionally pending.
+
+The previous route, `YukinoXNU` (LK) → XNU, stays untouched as the v234 rollback and hardware
+reference. Its 279-site prelink fixture and `collection.img` are not imported.
+
+## Repository map
+
+- `board.toml` — board identity, MT6989 source, first bring-up component list, DTS entry, xnu
+  partition geometry, payload/ADT inputs, packaging contract.
+- `feeds.toml` — shared MT6989 source pin (`woaphone/UniXNU-mt6989-common`).
+- `configs/realme-neo7_defconfig` — 16 KiB CPU kernel configuration, paired with `patches/xnu/series`.
+- `dts/realme-neo7.dts` — board hardware record: 16 GiB DRAM, reserved regions, UFS, panel and keys.
+  It includes `mt6989.dtsi` and is the format 2 ADT input.
+- `porting.toml` — machine-readable record of every area; currently all areas are `planned`
+  except `configuration`.
+- `scripts/package.sh` — official device packaging wrapper (do not edit; board values live in `board.toml`).
+- `.github/workflows/` — `porting-record.yml` (record check) and `package.yml` (macOS CI, pending inputs).
+- `proprietary-files.txt`, `local.toml.example`, `.gitignore` — proprietary inputs and local overrides
+  stay out of Git.
+
+## Hardware inputs (source-backed)
+
+| Item | Value | Source |
+| --- | --- | --- |
+| SoC / DRAM | MT6989, 0x40000000, 16 GiB | `/root/XNU/dts/live.dts` `memory@40000000` |
+| CPUs | 8 × MT6989, affinities 0x0–0x700, 13 MHz timer, GICv3 | `dts/live.dts` `/cpus`; `UniXNU-mt6989-common` `dts/mt6989.dtsi` |
+| UFS | host `0x112b0000` + `0x2a00`, syscon `0x112b8000` / `0x112bb000` | `dts/live.dts`; 文档/02 |
+| Panel | 1264×2780 @120 Hz, DSI0 `0x1420a000`, framebuffer `0xfd72f000` + `0x28d0000` | 文档/02; `dts/live.dts` |
+| Keys | MT6363 power/volume-up, volume-down on GPIO 11, KPD `0x1c00e000` | `YukinoXNU/devices/realme/RE6022L1/input/input.c`; 文档/02 |
+| xnu partition | first `102,871,040`, last `124,891,127`, 4 KiB LBAs | 文档/02 §分区; 文档/11 §4.2/§5.2.2 |
+
+## Resolve and inspect
+
+From the `UniXNU` checkout:
+
+```sh
+./unixnu defconfig realme-neo7_defconfig -D ../UniXNU-realme-neo7
+./unixnu fetch -D ../UniXNU-realme-neo7
+./unixnu status --json -D ../UniXNU-realme-neo7
+./unixnu tree -D ../UniXNU-realme-neo7
+python3 scripts/porting-record.py check --device ../UniXNU-realme-neo7
+```
+
+The OS profile supplies the XNU version (`xnu-12377.121.6`, arm64e), the IPSW identity, the prelink
+roots and the ADT identity. The final iPhone iOS 27 profile/root is a later decision.
+
+## Gates that need an answer before building
+
+1. **16 KiB** — `profiles/arch/arm64e/profile.toml` says `page_size = 4096`; this board requests
+   16384 in `board.toml [arch]` and `CONFIG_XNU_ARM64_16K_PAGES=y`. Verify the resolved status and
+   the built kernel; if only 4 KiB works, stop and report (plan D2).
+2. **UEFI repository** — `uefi-realme-neo7` is not created; `[firmware]`, `[bootimg] dtb` and the
+   boot image contract stay pending (M2).
+3. **Payload storage/root** — `owned_memory_size` for 16 GiB and the root-match UUID are pending
+   (M3/M4). Do not copy rothko's 8 GiB values.
+
+## Porting record
+
+`porting.toml` is the shared maintainer/agent record. It follows the official schema and currently
+has 14 areas, all `planned` except `configuration`. See the
+[record guide](https://unixnu.com/porting/records).
+
+## References
+
+- [Port a device](https://unixnu.com/porting/)
+- [Device repository](https://unixnu.com/porting/device-repository)
+- [Device tree](https://unixnu.com/porting/device-tree)
+- [Porting record](https://unixnu.com/porting/records)
+- [Bring-up](https://unixnu.com/porting/bring-up)
+- [UEFI firmware](https://unixnu.com/porting/uefi-firmware)
+- [UFS](https://unixnu.com/porting/ufs)
+- Project plan: `/root/XNU/文档/UniXNU计划/01-适配计划.md`
