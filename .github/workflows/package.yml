@@ -75,16 +75,14 @@ jobs:
         run: |
           set -eu
           XCODE_DEV=""
-          for candidate in /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app \
-                           /Applications/Xcode_26.1.1.app /Applications/Xcode_26.0.1.app; do
-            if [ -d "$candidate/Contents/Developer" ]; then
-              XCODE_DEV="$candidate/Contents/Developer"
-              break
-            fi
-          done
+          # Prefer the newest Xcode 26.x available: 26.3 on macos-15-intel,
+          # 26.6 on macos-26. Do not hard-code 26.3 for both runners.
+          LATEST="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST" ]; then
+            XCODE_DEV="$LATEST/Contents/Developer"
+          fi
           if [ -z "$XCODE_DEV" ]; then
-            LATEST="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-            [ -n "$LATEST" ] && XCODE_DEV="$LATEST/Contents/Developer"
+            XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
           fi
           [ -n "$XCODE_DEV" ] || { echo "No Xcode 26 installation found under /Applications" >&2; exit 1; }
           echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
@@ -159,6 +157,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP/ipsw"
           test -x "$RUNNER_TEMP/ipsw/ipsw"
           echo "$RUNNER_TEMP/ipsw" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/ipsw:$PATH"
+          UNIFDEF_BIN="$(brew --prefix unifdef)/bin"
+          if [ -d "$UNIFDEF_BIN" ]; then
+            echo "$UNIFDEF_BIN" >> "$GITHUB_PATH"
+            export PATH="$UNIFDEF_BIN:$PATH"
+          fi
 
           # LLVM tools used by bootimg/payload/prelink. Do NOT put LLVM's clang
           # first on PATH: XNU links against the selected Xcode toolchain.
