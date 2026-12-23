@@ -48,7 +48,7 @@ archives = [
   "build-libpthread-kernel.py",
   "component:RamBlock",
   "component:AppleKeyStoreState",
-  "build-fileset-release-reference.py --tree . --lto",
+  "build-fileset-reference.py --tree .",
 ]
 config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
@@ -130,6 +130,10 @@ build = "24A446"
 gpu_backend = "native"
 # First bring-up has no GPU component and does not need a GPU addon in the payload.
 gpu_addon = false
+# First bring-up has no GPU addon; do not mount the AEA-encrypted OS image just
+# to build an Apple-auth compatibility bundle. This also lets the Linux CI use
+# the preserved Data seed without macOS /usr/bin/aea.
+apple_auth_compat = false
 data_gib = 64
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache"]
 

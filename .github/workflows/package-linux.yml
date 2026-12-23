@@ -1,0 +1,212 @@
+name: package-linux
+
+# Full UniXNU packaging for realme Neo7 (RMX5060 / RE6022L1, MT6989) on Ubuntu.
+# The kernel uses the Linux XNU toolchain from scripts/linux/setup-toolchain.py.
+# The first-install Data seed is taken from an earlier macOS run, so this
+# workflow never needs macOS /usr/bin/aea or hdiutil.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile of the images"
+        type: choice
+        options: ["27"]
+        default: "27"
+      unixnu_ref:
+        description: "UniXNU core ref"
+        type: string
+        default: "484b8a6c688ff05271750ee98a81ebfb4a422453"
+      seed_run_id:
+        description: "Run id that produced installation-seed-27"
+        type: string
+        default: "51360352145"
+      unique_chip_id:
+        description: "Optional 8-hex platform seed (empty: secret, else 00000001)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: package-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build realme Neo7 boot image on Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.unixnu_ref || '484b8a6c688ff05271750ee98a81ebfb4a422453' }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the board UEFI repository
+        uses: actions/checkout@v4
+        with:
+          repository: aaabbk/uefi-realme-neo7
+          ref: realme-neo7
+          path: uefi-realme-neo7
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache the Linux XNU toolchain
+        uses: actions/cache@v4
+        with:
+          path: .cache/unixnu-linux
+          key: unixnu-linux-toolchain-v1-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
+
+      - name: Install the Linux XNU toolchain
+        run: |
+          set -eu
+          prefix="$GITHUB_WORKSPACE/.cache/unixnu-linux"
+          # The script installs its apt dependencies and /usr/bin shims, then
+          # builds XNU clang, cctools, mig/iig and lzfse. A cache hit skips the
+          # expensive builds but still refreshes the shims.
+          sudo env DEBIAN_FRONTEND=noninteractive python3 \
+            UniXNU/scripts/linux/setup-toolchain.py "$prefix" -j"$(nproc)"
+          echo "UNIXNU_TOOLCHAIN=$prefix" >> "$GITHUB_ENV"
+          test -x "$prefix/llvm/bin/clang"
+          test -x "$prefix/bin/lzfse"
+          test -x "$prefix/CommandLineTools/usr/bin/ld"
+
+      - name: Cache the prebuilt LLVM toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-23.1.8-Linux-X64
+
+      - name: Install the latest prebuilt LLVM
+        run: |
+          set -eu
+          if [ ! -d "$RUNNER_TEMP/llvm" ]; then
+            asset="LLVM-23.1.8-Linux-X64.tar.xz"
+            curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/$asset"
+            mkdir -p "$RUNNER_TEMP/llvm"
+            tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$RUNNER_TEMP/llvm"
+            rm -f "$RUNNER_TEMP/llvm.tar.xz"
+          fi
+          LLVM_DIR="$(dirname "$(dirname "$(find "$RUNNER_TEMP/llvm" -path '*/bin/clang' | head -1)")")"
+          LLVM_BIN="$LLVM_DIR/bin"
+          test -x "$LLVM_BIN/clang"
+          test -x "$LLVM_BIN/lld-link"
+          test -x "$LLVM_BIN/llvm-lib"
+          test -x "$LLVM_BIN/llvm-rc"
+          echo "LLVM_BIN=$LLVM_BIN" >> "$GITHUB_ENV"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/edk2-clang"
+          for tool in clang llvm-lib llvm-rc; do
+            ln -sf "$LLVM_BIN/$tool" "$RUNNER_TEMP/edk2-clang/$tool"
+          done
+          ln -sf "$LLVM_BIN/lld-link" "$RUNNER_TEMP/edk2-clang/lld-link"
+          echo "CLANG_BIN=$RUNNER_TEMP/edk2-clang/" >> "$GITHUB_ENV"
+          "$LLVM_BIN/clang" --version | head -1
+          "$LLVM_BIN/lld-link" --version | head -1
+
+      - name: Platform seed
+        id: seed
+        env:
+          INPUT_SEED: ${{ inputs.unique_chip_id }}
+          SECRET_SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          set -eu
+          SEED="${INPUT_SEED:-${SECRET_SEED:-00000001}}"
+          if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "unique_chip_id / UNIXNU_UNIQUE_CHIP_ID must be 8 hex digits, got '$SEED'" >&2
+            exit 1
+          fi
+          SEED="$(printf '%s' "$SEED" | tr 'A-F' 'a-f')"
+          if [ -z "$INPUT_SEED" ] && [ -z "$SECRET_SEED" ]; then
+            echo "::notice::Using public default platform seed 00000001. Set UNIXNU_UNIQUE_CHIP_ID or the unique_chip_id input for this device."
+          fi
+          echo "UNIXNU_UNIQUE_CHIP_ID=$SEED" >> "$GITHUB_ENV"
+
+      - name: Download the first-install Data seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p seed
+          gh run download "${{ inputs.seed_run_id }}" \
+            -R "${{ github.repository }}" \
+            -n "installation-seed-${{ inputs.os }}" -D seed
+          test -s seed/data.dbr
+          sha256sum seed/data.dbr
+
+      - name: Package
+        working-directory: device
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
+            export UNIXNU_LAB_PASSWORD="password"
+          fi
+          scripts/package.sh \
+            --os "${{ inputs.os }}" \
+            --uefi ../uefi-realme-neo7 \
+            --unixnu ../UniXNU \
+            --data-ramdisk ../seed/data.dbr
+
+      - name: Show boot image receipt
+        if: success()
+        run: |
+          set -eu
+          work="UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7"
+          cat "$work/boot/boot.json"
+          ls -l "$work/boot/boot.img" "$work/payload/payload.img" "$work/kernel/kernel.macho"
+          sha256sum "$work/boot/boot.img"
+
+      - name: Upload boot image
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-images-${{ inputs.os }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/boot/boot.img
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/boot/boot.json
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/payload/payload.img
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.macho
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/package.manifest.json
+
+      - name: Upload installation seed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-installation-seed-${{ inputs.os }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-logs-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/logs/
