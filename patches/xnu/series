@@ -1,2 +1,6 @@
 # Board patch paths, one per line in application order.
-# Intentionally empty for the first bring-up: no board-only XNU patch is proven yet.
+# sheng-platform-power.patch supplies the XNU_SHENG_PMGR-guarded
+# bsd_bufferinit block that the OS series' zzz-boot-progress.patch
+# quotes as context. XNU_SHENG_PMGR is unset on this board, so the
+# block compiles to nothing.
+sheng-platform-power.patch
