@@ -21,12 +21,13 @@ kit = "realme-neo7"
 page_size = 16384
 
 [components]
-# First list: bring-up minimum only. No storage/display/input/GPU components yet (M4/M5).
+# First list: bring-up entry only. SoftwareAES and RamBlock are deferred until the
+# iPadOS 27 original-kernelcache bindings for IOAESAccelerator and
+# IOBlockStorageDevice are measured; they otherwise cannot link on arm64e.
+# No storage/display/input/GPU components yet (M4/M5).
 include = [
   "ArmDTPlatform",
   "ArmCpu",
-  "SoftwareAES",
-  "RamBlock",
   "AppleKeyStoreState",
   "VerifiedRoot",
   "XnuPrelink",
@@ -44,10 +45,9 @@ archives = [
   "build-corecrypto-14.py --namespace",
   "component:ArmDTPlatform",
   "component:ArmCpu",
-  "component:SoftwareAES",
   "build-libpthread-kernel.py",
-  "component:RamBlock",
   "component:AppleKeyStoreState",
+  "build-link-stubs.py",
   "build-fileset-reference.py --tree .",
 ]
 config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ipados.config"]

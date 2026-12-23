@@ -14,11 +14,16 @@ CONFIG_XNU_ARMVIRT_PLATFORM=n
 CONFIG_XNU_ARM_DT_PLATFORM=y
 CONFIG_XNU_ARMCPU=y
 CONFIG_XNU_NATIVE_ARCH_TIMER=y
-CONFIG_XNU_NATIVE_AES=y
-CONFIG_XNU_NATIVE_RAM_BLOCK=y
+# SoftwareAES/RamBlock need the original iPadOS 27 IOAESAccelerator and
+# IOBlockStorageDevice bindings. Keep them out of the entry-image link until that
+# ABI audit exists; the prelinked original crypto family still initializes.
+# CONFIG_XNU_NATIVE_AES is not set
+# CONFIG_XNU_NATIVE_RAM_BLOCK is not set
 CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
 # No display, input or GPU transport in the first bring-up list.
 CONFIG_XNU_NATIVE_LEGACY_DISPLAY=n
 CONFIG_XNU_NATIVE_ADRENO=n
 # Storage is added in M4 (NativeMtkUfs).
 # CONFIG_XNU_NATIVE_UFS is not set
+# Optional platform hooks used by ArmCpu when their board providers are absent.
+CONFIG_XNU_EXTRA_LD_ARCHIVES="{tree}/build/link-stubs/libLinkStubs.a"
