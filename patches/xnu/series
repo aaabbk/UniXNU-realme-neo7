@@ -8,3 +8,7 @@ ptrauth-string-discriminator.patch
 # quotes as context. XNU_SHENG_PMGR is unset on this board, so the
 # block compiles to nothing.
 sheng-platform-power.patch
+# kernel-stack-shift.patch publishes _unixnu_kernel_stack_shift. XnuPrelink's
+# reviewed 24A446 fixture binds the original AMFI PAGE_SHIFT_CONST GOT slot to
+# that symbol; reviewed sites are not covered by --allow-missing.
+kernel-stack-shift.patch
