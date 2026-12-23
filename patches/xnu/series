@@ -1,4 +1,8 @@
 # Board patch paths, one per line in application order.
+# ptrauth-string-discriminator.patch selects the three-argument __ptrauth
+# spelling when __apple_build_version__ is absent, because the Linux
+# upstream clang rejects xnu-12377's four-argument form.
+ptrauth-string-discriminator.patch
 # sheng-platform-power.patch supplies the XNU_SHENG_PMGR-guarded
 # bsd_bufferinit block that the OS series' zzz-boot-progress.patch
 # quotes as context. XNU_SHENG_PMGR is unset on this board, so the
