@@ -2,6 +2,8 @@
 
 **Repository state:** created 2026-12-23. Host checks only; no kernel/UEFI build, no boot image,
 no device run. The previous route (`YukinoXNU` v234 LK) is unchanged and remains the rollback.
+Boot-path sources were updated on 2026-12-23 (stock vendor DTB preflight, runtime `tool`,
+`gpu_addon = false`, image limits, CLANGPDB); these host checks are recorded below.
 
 ## Host checks (2026-12-23, aarch64 Linux)
 
@@ -14,6 +16,9 @@ no device run. The previous route (`YukinoXNU` v234 LK) is unchanged and remains
 | record check | `python3 scripts/porting-record.py check --device ../UniXNU-realme-neo7` | exit 0; `realme-neo7: 14 structured areas checked` |
 | DTS compile | `dtc -I dts -O dtb -o /tmp/realme-neo7.dtb -i out/feeds/UniXNU-mt6989-common-838489ef/dts dts/realme-neo7.dts` | exit 0 |
 | packaging dry run | `scripts/package.sh --dry-run --os 27 --page-size 16k --gpu-backend native` | exit 0; resolves the release command without building |
+| boot DTB preflight | `cd out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/tree && env UNIXNU_DEVICE=/root/XNU/UniXNU-realme-neo7 python3 scripts/prepare-boot-dtb.py` | exit 0; `build/realme-neo7/boot.dtb` = 462,416 B, sha256 `9fe08517b8ef26752c70b1214499f182e55faf9809e564c715506873dd9511c3` (exact `dts/boot-vendor.dtb` copy) |
+| BOOTSHIM assemble check | `aarch64-linux-gnu-gcc -c -DFD_BASE=0x40400000 -DFD_SIZE=0x200000 -DREQUIRES_KERNEL_HEADER=1 BootShim/BootShim.S` (in `uefi-realme-neo7`) | exit 0; `_Payload` at 0x160 in this cross-assembler check; **not** an EDK2/clang UEFI build |
+| memory map regeneration | `python3 work/unixnu-migration/build-memory-map.py` | 103 entries (48 live reserved, 3 reserved handoff (LK DTB, Display, Mailbox), 4 boot/heap, 34 free, 14 MMIO); no overlaps; `Payload Mailbox` 0xA70FF000+0x1000 present |
 
 ## What these checks do and do not prove
 
@@ -29,8 +34,9 @@ no device run. The previous route (`YukinoXNU` v234 LK) is unchanged and remains
 
 ## Blocking inputs
 
-- `uefi-realme-neo7` does not exist: `board.toml [firmware]`, `[bootimg] dtb` and the boot image
-  contract are pending (M2).
+- `uefi-realme-neo7` exists as source only; no EDK2/clang build has run. `BootShim Source` and
+  `UEFI FD` (0x40400000 placeholder) must be updated after the first actual payload size is known;
+  the embedded-payload mailbox and boot DTB have not been exercised on hardware.
 - `payload.adt.owned_memory_size` for this 16 GiB board and the excluded-range policy are pending (M3).
 - `payload.adt.root_match_volume_uuid` and the final iPhone iOS 27 root/profile are pending (M4).
 - `NativeMtkUfs`, display, input and GPU components are not selected yet (M4/M5).

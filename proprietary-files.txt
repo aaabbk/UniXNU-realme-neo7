@@ -1,3 +1,4 @@
 # Proprietary inputs are kept outside Git under .cache/firmware or local.toml.
 # The donor IPSW and trust-cache hashes belong to the selected OS profile (board.os_profile).
-# Firmware files for uefi-realme-neo7 are listed here once that repository exists (M2).
+# Firmware inputs for uefi-realme-neo7; the M2 boot DTB comes from the stock vendor_boot
+# image and is kept as dts/boot-vendor.dtb, no proprietary binary is needed here yet.

@@ -2,7 +2,7 @@ schema_version = 2
 
 # UniXNU device repository for the realme Neo7 (RMX5060 / RE6022L1), MediaTek MT6989.
 # Format 2: board identity, SoC source, component selection, DTS entry, payload/ADT inputs
-# and packaging contract. No UEFI checkout exists yet; [firmware] stays pending until M2.
+# and packaging contract. The board UEFI checkout is ../uefi-realme-neo7.
 
 [board]
 example = false
@@ -51,25 +51,32 @@ lba_bytes = 4096
 
 [firmware]
 # Board UEFI fork: /root/XNU/uefi-realme-neo7 (RealmeNeo7Pkg, derived from the MT6989
-# rothko platform). No firmware has been built or run yet (no clang/EDK2 on this host).
+# rothko platform). Built with CLANGPDB by "unixnu build firmware"; no build or run yet.
 config = "realme-neo7"
 dsc = "Platforms/Realme/RealmeNeo7Pkg/RealmeNeo7.dsc"
-fd = "Build/RealmeNeo7Pkg/{target}_CLANGDWARF/FV/SILICIUM_UEFI.fd"
+fd = "Build/RealmeNeo7Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 packages = ["{uefi}", "{tree}/package", "{edk2}"]
+preflight = ["scripts/prepare-boot-dtb.py"]
 
 [bootimg]
-# The firmware DTB that the boot image carries is produced by uefi-realme-neo7 (M2/M3).
+# Boot firmware DTB copied from the stock vendor_boot DTB kept as
+# dts/boot-vendor.dtb by the firmware preflight script.
+dtb = "build/realme-neo7/boot.dtb"
+# boot_a is 64 MiB; refuse an oversized boot image instead of discovering it later.
+max_image_bytes = 67108864
 
 [bootimg.image]
 # Single boot.img carries everything, like the YukinoXNU route: the kernel field is
 # gzip(BootShim + UEFI FD + UNXNFAT1 payload) and the payload is embedded
 # (embed_ramdisk_in_kernel), compressed per 1 MiB chunk (uefi-chunks). No vendor_boot is used.
 # Limits: boot_a is 64 MiB and the 0x40000000..0x47C80000 load window is ~124.5 MiB; the
-# payload volume must fit. bootimg.kernel_compression currently only supports gzip/none
-# while the stock boot image used LZ4 legacy - to be checked before the first boot.
+# payload volume must fit. The encoded payload must stay below boot_a's 64 MiB image limit
+# (measured again once the first kernel and payload exist). kernel_compression only supports
+# gzip/none while the stock boot image used LZ4 legacy - to be checked before the first boot.
 header_version = 4
 embed_ramdisk_in_kernel = true
 ramdisk_compression = "uefi-chunks"
+ramdisk_max_bytes = 67108864
 
 [firmware.defines]
 ENABLE_SECUREBOOT = "0"
@@ -79,6 +86,8 @@ SHIP_MODE = "FALSE"
 
 [payload]
 volume = "UNIXNU"
+# Logical FAT volume. The real limits are the encoded UNXNFAT1 payload and boot.img size;
+# keep 192 as the initial value until the first build reports boot.json ramdisk_bytes.
 size_mib = 192
 loader = "firmware"
 title = "realme-neo7 UniXNU"
@@ -87,9 +96,12 @@ kernel_args = ["-v", "serial=3"]
 
 [payload.runtime]
 # Values for the runtime payload inputs; verified against the OS profile during M3.
+tool = "scripts/build-boot-runtime.py"
 target = "ios27"
 build = "24A446"
 gpu_backend = "native"
+# First bring-up has no GPU component and does not need a GPU addon in the payload.
+gpu_addon = false
 data_gib = 64
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache"]
 
@@ -103,6 +115,8 @@ unique_chip_id = "required"
 
 [package]
 unixnu = "../UniXNU"
+# boot_a partition size; pipeline verify rejects a larger boot.img.
+boot_partition_bytes = 67108864
 
 [package.defconfig]
 "ipados-27.0.1-24A446" = "realme-neo7_defconfig"

@@ -5,8 +5,8 @@ It follows UniXNU's [Port a device](https://unixnu.com/porting/) and
 [device repository](https://unixnu.com/porting/device-repository) format 2.
 
 **State (2026-12-23):** repository created; format 2 inputs, DTS, defconfig and porting record
-exist. No kernel/UEFI build, no boot image and no device run yet. The UEFI repository
-(`uefi-realme-neo7`) does not exist, and `board.toml [firmware]` is intentionally pending.
+exist. The UEFI repository (`../uefi-realme-neo7`) exists as source only. No kernel/UEFI build,
+no boot image and no device run yet.
 
 The previous route, `YukinoXNU` (LK) → XNU, stays untouched as the v234 rollback and hardware
 reference. Its 279-site prelink fixture and `collection.img` are not imported.
@@ -19,9 +19,12 @@ reference. Its 279-site prelink fixture and `collection.img` are not imported.
 - `configs/realme-neo7_defconfig` — 16 KiB CPU kernel configuration, paired with `patches/xnu/series`.
 - `dts/realme-neo7.dts` — board hardware record: 16 GiB DRAM, reserved regions, UFS, panel and keys.
   It includes `mt6989.dtsi` and is the format 2 ADT input.
+- `dts/boot-vendor.dtb` — stock vendor_boot DTB, copied by the firmware preflight to
+  `build/realme-neo7/boot.dtb` for the boot image.
 - `porting.toml` — machine-readable record of every area; currently all areas are `planned`
   except `configuration`.
 - `scripts/package.sh` — official device packaging wrapper (do not edit; board values live in `board.toml`).
+- `scripts/prepare-boot-dtb.py` — `[firmware] preflight` script that stages the boot DTB.
 - `.github/workflows/` — `porting-record.yml` (record check) and `package.yml` (macOS CI, pending inputs).
 - `proprietary-files.txt`, `local.toml.example`, `.gitignore` — proprietary inputs and local overrides
   stay out of Git.
@@ -57,8 +60,9 @@ roots and the ADT identity. The final iPhone iOS 27 profile/root is a later deci
 1. **16 KiB** — `profiles/arch/arm64e/profile.toml` says `page_size = 4096`; this board requests
    16384 in `board.toml [arch]` and `CONFIG_XNU_ARM64_16K_PAGES=y`. Verify the resolved status and
    the built kernel; if only 4 KiB works, stop and report (plan D2).
-2. **UEFI repository** — `uefi-realme-neo7` is not created; `[firmware]`, `[bootimg] dtb` and the
-   boot image contract stay pending (M2).
+2. **UEFI build** — `../uefi-realme-neo7` exists as source only. The FD has not been built
+   (aarch64 Linux has no CLANGPDB/EDK2 toolchain); first build and boot-image assembly run on
+   macOS/CI (M2/M3).
 3. **Payload storage/root** — `owned_memory_size` for 16 GiB and the root-match UUID are pending
    (M3/M4). Do not copy rothko's 8 GiB values.
 

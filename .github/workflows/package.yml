@@ -1,8 +1,8 @@
 name: package
 
 # macOS CI packaging for the realme Neo7 (RMX5060 / RE6022L1) device repository.
-# The board UEFI repository does not exist yet: replace REPLACE/uefi-realme-neo7 and fill
-# board.toml [firmware] before this workflow can produce an image.
+# board.toml [firmware] points at the local board UEFI checkout. Before CI can run, push that
+# repository and replace REPLACE with its GitHub owner.
 
 on:
   workflow_dispatch:

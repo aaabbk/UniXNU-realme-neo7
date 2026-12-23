@@ -40,7 +40,7 @@ Read `README.md`, `porting.toml` and the official guides before changing anythin
 
 | Item | State |
 | --- | --- |
-| `uefi-realme-neo7` firmware | not created (M2); `board.toml [firmware]` is commented out |
+| `uefi-realme-neo7` firmware | source repository exists; FD not built or run (M2) |
 | 16 KiB CPU page size | requested in `[arch]` + defconfig; not verified against a build (D2 gate) |
 | `owned_memory_size` for 16 GiB | not set (M3) |
 | `root_match_volume_uuid` / iPhone iOS 27 root | not set (M4, owner decision) |
