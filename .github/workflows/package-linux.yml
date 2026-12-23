@@ -71,16 +71,50 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/unixnu-linux
+          # This is a custom LLVM build, not the official prebuilt LLVM:
+          # xnu's kalloc.h needs Apple-only __builtin_xnu_type_* builtins
+          # that upstream clang does not implement. The whole installed
+          # toolchain is cached, so this build only runs on a cache miss.
           key: unixnu-linux-toolchain-v1-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
 
+      - name: Install ccache
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache
+          ccache --version | head -1
+
+      - name: Cache ccache for the Linux XNU clang build
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
+          restore-keys: |
+            ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install the Linux XNU toolchain
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          # LLVM is unpacked under $TMPDIR (/var/tmp), outside the checkout.
+          # Relative paths let a restored cache hit even when the temporary
+          # build directory has a different random name.
+          CCACHE_BASEDIR: /var/tmp
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_SLOPPINESS: time_macros
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: 2G
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
           set -eu
           prefix="$GITHUB_WORKSPACE/.cache/unixnu-linux"
           # The script installs its apt dependencies and /usr/bin shims, then
           # builds XNU clang, cctools, mig/iig and lzfse. A cache hit skips the
-          # expensive builds but still refreshes the shims.
-          sudo env DEBIAN_FRONTEND=noninteractive python3 \
+          # expensive builds but still refreshes the shims. sudo resets the
+          # environment, so preserve the ccache and CMake launcher settings
+          # explicitly for the root-owned toolchain build.
+          sudo --preserve-env=CCACHE_DIR,CCACHE_BASEDIR,CCACHE_NOHASHDIR,CCACHE_SLOPPINESS,CCACHE_COMPRESS,CCACHE_MAXSIZE,CMAKE_C_COMPILER_LAUNCHER,CMAKE_CXX_COMPILER_LAUNCHER \
+            env DEBIAN_FRONTEND=noninteractive python3 \
             UniXNU/scripts/linux/setup-toolchain.py "$prefix" -j"$(nproc)"
           echo "UNIXNU_TOOLCHAIN=$prefix" >> "$GITHUB_ENV"
           test -x "$prefix/llvm/bin/clang"
@@ -156,6 +190,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          # XNU's MakeInc.def compiles C with $(CCACHE) $(CC), so the kernel
+          # objects are reused across runs as well.
+          CCACHE: ccache
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: 2G
         run: |
           set -eu
           if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
