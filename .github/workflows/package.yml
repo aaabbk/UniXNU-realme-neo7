@@ -1,8 +1,8 @@
 name: package
 
 # macOS CI packaging for the realme Neo7 (RMX5060 / RE6022L1) device repository.
-# board.toml [firmware] points at the local board UEFI checkout. Before CI can run, push that
-# repository and replace REPLACE with its GitHub owner.
+# board.toml [firmware] points at the board UEFI checkout; this workflow uses the
+# aaabbk/uefi-realme-neo7 mirror.
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -36,20 +36,25 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: REPLACE/uefi-realme-neo7
+          repository: aaabbk/uefi-realme-neo7
+          ref: realme-neo7
           token: ${{ secrets.UEFI_REPO_TOKEN || github.token }}
           path: uefi-realme-neo7
           submodules: recursive
       - name: tools
-        run: brew install dtc llvm lld cmake mtools blacktop/tap/ipsw
+        run: |
+          brew install dtc llvm lld cmake mtools blacktop/tap/ipsw
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
       - name: platform seed
         env:
           seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         run: |
+          seed="${seed:-00000001}"
           [[ "$seed" =~ ^[0-9a-fA-F]{8}$ ]]
+          echo "UNIXNU_UNIQUE_CHIP_ID=$seed" >> "$GITHUB_ENV"
       - name: package
         working-directory: device
         env:
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi-realme-neo7

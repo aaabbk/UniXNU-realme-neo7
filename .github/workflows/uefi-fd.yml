@@ -1,0 +1,104 @@
+name: uefi-fd
+
+# Build the realme Neo7 UEFI firmware volume on a macOS runner. This is the M2
+# firmware gate: it compiles the board platform only and uploads
+# Build/RealmeNeo7Pkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd. It does not build the
+# XNU kernel, payload or boot image.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/uefi-fd.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uefi-fd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  uefi-fd:
+    name: Build realme Neo7 UEFI FD (macOS 15 Intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-realme-neo7
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 484b8a6c688ff05271750ee98a81ebfb4a422453
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the board UEFI repository
+        uses: actions/checkout@v4
+        with:
+          repository: aaabbk/uefi-realme-neo7
+          ref: realme-neo7
+          path: uefi-realme-neo7
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the macOS toolchain
+        run: |
+          set -eu
+          brew install llvm lld dtc
+          LLVM_BIN="$(brew --prefix llvm)/bin"
+          LLD_BIN="$(brew --prefix lld)/bin"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          echo "$LLD_BIN" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/edk2-clang"
+          for tool in clang llvm-lib llvm-rc; do
+            test -x "$LLVM_BIN/$tool"
+            ln -sf "$LLVM_BIN/$tool" "$RUNNER_TEMP/edk2-clang/$tool"
+          done
+          test -x "$LLD_BIN/lld-link"
+          ln -sf "$LLD_BIN/lld-link" "$RUNNER_TEMP/edk2-clang/lld-link"
+          echo "CLANG_BIN=$RUNNER_TEMP/edk2-clang/" >> "$GITHUB_ENV"
+          "$LLVM_BIN/clang" --version | head -1
+          "$LLD_BIN/lld-link" --version | head -1
+
+      - name: Resolve, fetch and build the UEFI FD
+        working-directory: UniXNU
+        run: |
+          set -eu
+          ./unixnu defconfig realme-neo7_defconfig -D ../UniXNU-realme-neo7
+          ./unixnu fetch -D ../UniXNU-realme-neo7
+          ./unixnu tree -D ../UniXNU-realme-neo7
+          ./unixnu build firmware -D ../UniXNU-realme-neo7 --uefi ../uefi-realme-neo7 -j"$(sysctl -n hw.ncpu)"
+
+      - name: Show the firmware volume
+        run: |
+          set -eu
+          fd="uefi-realme-neo7/Build/RealmeNeo7Pkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          test -s "$fd"
+          ls -l "$fd"
+          shasum -a 256 "$fd" | tee fd.sha256
+
+      - name: Upload the firmware volume
+        uses: actions/upload-artifact@v4
+        with:
+          name: realme-neo7-uefi-fd-${{ github.sha }}
+          path: |
+            uefi-realme-neo7/Build/RealmeNeo7Pkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+            fd.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Show firmware and preflight logs on failure
+        if: failure()
+        run: |
+          find UniXNU/out -type f \( -name firmware.log -o -name firmware-preflight.log \) 2>/dev/null | while read -r log; do
+            echo "== $log"
+            tail -200 "$log"
+          done
