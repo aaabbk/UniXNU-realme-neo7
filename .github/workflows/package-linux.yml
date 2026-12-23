@@ -54,6 +54,14 @@ jobs:
           path: UniXNU
           submodules: recursive
 
+      - name: Apply Linux arm64e/iOS 27 tooling fixes
+        run: |
+          set -eu
+          # Target the selected arm64e/iOS 27 profile, build libcc_kext for it,
+          # and give the Linux fileset reference the host tools it needs.
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/linux-arm64e-ios27-tooling.patch"
+          git -C UniXNU diff --stat
+
       - name: Check out the board UEFI repository
         uses: actions/checkout@v4
         with:
