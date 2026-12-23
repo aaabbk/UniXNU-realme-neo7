@@ -188,6 +188,7 @@ jobs:
           ipsw version | head -1
 
       - name: Platform seed
+        id: seed
         env:
           INPUT_SEED: ${{ inputs.unique_chip_id }}
           SECRET_SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
@@ -203,6 +204,16 @@ jobs:
             echo "::notice::Using public default platform seed 00000001. Set UNIXNU_UNIQUE_CHIP_ID or the unique_chip_id input for this device."
           fi
           echo "UNIXNU_UNIQUE_CHIP_ID=$SEED" >> "$GITHUB_ENV"
+          echo "key=data-seed-$SEED-${{ inputs.os }}-16k" >> "$GITHUB_OUTPUT"
+
+      - name: Restore installation seed
+        id: seed-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
+          key: ${{ steps.seed.outputs.key }}
 
       - name: Package
         working-directory: device
@@ -210,6 +221,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
           INIT_DATA: ${{ inputs.init_data }}
+          SEED_CACHE_HIT: ${{ steps.seed-cache.outputs.cache-hit }}
         run: |
           set -eu
           if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
@@ -217,10 +229,19 @@ jobs:
             echo "::warning::UNIXNU_LAB_PASSWORD is not set; using the public default 'password'."
           fi
           args=(--os "${{ inputs.os }}" --uefi ../uefi-realme-neo7 --unixnu ../UniXNU)
-          if [ "$INIT_DATA" = true ]; then
+          if [ "$INIT_DATA" = true ] && [ "${SEED_CACHE_HIT:-false}" != true ]; then
             args+=(--init-data)
           fi
           scripts/package.sh "${args[@]}"
+
+      - name: Save installation seed
+        if: always() && steps.seed-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
+          key: ${{ steps.seed.outputs.key }}
 
       - name: Show boot image receipt
         if: success()

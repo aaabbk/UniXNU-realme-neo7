@@ -3,6 +3,10 @@
 # ships page_size = 4096, so the 16 KiB gate is board.toml [arch] page_size = 16384 plus
 # CONFIG_XNU_ARM64_16K_PAGES=y below; both must match the resolved status and the built kernel.
 CONFIG_XNU_ARM64_16K_PAGES=y
+# Filled in by "runtime --init-data" for the first installation; the Data
+# volume UUID of the generated seed replaces this zero placeholder in the
+# resolved build configuration.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="00000000-0000-0000-0000-000000000000"
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=n
 CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
 CONFIG_XNU_DT_PANIC_REGION=y
