@@ -50,25 +50,32 @@ last_lba = 124891127
 lba_bytes = 4096
 
 [firmware]
-# M2: the board UEFI repository (uefi-realme-neo7) does not exist yet. Fill these fields from
-# that repository before any firmware build; do not invent DSC/FD paths.
-# config = "realme-neo7"
-# dsc = "Platforms/Realme/realme-neo7Pkg/realme-neo7.dsc"
-# fd = "Build/realme-neo7Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
-# packages = ["{uefi}", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
+# Board UEFI fork: /root/XNU/uefi-realme-neo7 (RealmeNeo7Pkg, derived from the MT6989
+# rothko platform). No firmware has been built or run yet (no clang/EDK2 on this host).
+config = "realme-neo7"
+dsc = "Platforms/Realme/RealmeNeo7Pkg/RealmeNeo7.dsc"
+fd = "Build/RealmeNeo7Pkg/{target}_CLANGDWARF/FV/SILICIUM_UEFI.fd"
+packages = ["{uefi}", "{tree}/package", "{edk2}"]
 
 [bootimg]
 # The firmware DTB that the boot image carries is produced by uefi-realme-neo7 (M2/M3).
 
 [bootimg.image]
-# Android boot header v4 with the UEFI-chunked payload embedded in the kernel image.
+# Single boot.img carries everything, like the YukinoXNU route: the kernel field is
+# gzip(BootShim + UEFI FD + UNXNFAT1 payload) and the payload is embedded
+# (embed_ramdisk_in_kernel), compressed per 1 MiB chunk (uefi-chunks). No vendor_boot is used.
+# Limits: boot_a is 64 MiB and the 0x40000000..0x47C80000 load window is ~124.5 MiB; the
+# payload volume must fit. bootimg.kernel_compression currently only supports gzip/none
+# while the stock boot image used LZ4 legacy - to be checked before the first boot.
 header_version = 4
 embed_ramdisk_in_kernel = true
 ramdisk_compression = "uefi-chunks"
 
 [firmware.defines]
-# Pending M2; keep in sync with the UEFI checkout.
-# DEVICE_MODEL = "realme-neo7"
+ENABLE_SECUREBOOT = "0"
+DEVICE_MODEL = "0"
+MEMORY_PROTECTION = "TRUE"
+SHIP_MODE = "FALSE"
 
 [payload]
 volume = "UNIXNU"
