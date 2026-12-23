@@ -67,6 +67,7 @@ packages = [
   "{uefi}/Silicium-ACPI",
   "{uefi}/Silicium-ACPI/Platforms/Realme",
   "{uefi}/Silicium-ACPI/Silicon/MediaTek",
+  "{tree}/drivers/DarwinBoot",
 ]
 preflight = ["scripts/prepare-boot-dtb.py"]
 
