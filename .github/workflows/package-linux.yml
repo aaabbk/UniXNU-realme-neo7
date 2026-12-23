@@ -229,11 +229,21 @@ jobs:
           if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
             export UNIXNU_LAB_PASSWORD="password"
           fi
+          set +e
           scripts/package.sh \
             --os "${{ inputs.os }}" \
             --uefi ../uefi-realme-neo7 \
             --unixnu ../UniXNU \
-            --data-ramdisk ../seed/data.dbr
+            --data-ramdisk ../seed/data.dbr \
+            2> "$RUNNER_TEMP/package.stderr.log"
+          rc=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/package.stderr.log" ]; then
+            echo "== package stderr (first 16 KiB) =="
+            head -c 16384 "$RUNNER_TEMP/package.stderr.log" || true
+            echo
+          fi
+          exit "$rc"
 
       - name: Show ccache statistics
         if: always() && steps.ccache-install.outcome == 'success'
@@ -262,6 +272,7 @@ jobs:
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/boot/boot.json
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/payload/payload.img
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.macho
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.json
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/package.manifest.json
 
       - name: Upload installation seed
@@ -275,6 +286,70 @@ jobs:
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
 
+      - name: Diagnose build failure
+        if: failure()
+        run: |
+          set -eu
+          work="UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7"
+          record="$work/kernel/kernel.failed.json"
+          policy="UniXNU/scripts/policies/ipados-27.0.1-24A446/prelink-regression.json"
+          if [ ! -f "$record" ]; then
+            echo "No prelink failure record at $record"
+            exit 0
+          fi
+          python3 - "$record" "$policy" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding='utf-8') as stream:
+              record = json.load(stream)
+          with open(sys.argv[2], encoding='utf-8') as stream:
+              policy = json.load(stream)
+
+          counts = {}
+          for kind in ('missing', 'stubbed'):
+              entries = record.get(kind, {})
+              counts[kind] = {
+                  'owners': len(entries),
+                  'targets': sum(len(value) for value in entries.values()),
+                  'sites': sum(sum(value.values()) for value in entries.values()),
+              }
+
+          allowed_counts = {}
+          for kind in ('missing', 'stubbed'):
+              entries = policy.get(kind, {})
+              allowed_counts[kind] = {
+                  'owners': len(entries),
+                  'targets': sum(len(value) for value in entries.values()),
+                  'sites': sum(sum(value.values()) for value in entries.values()),
+              }
+
+          slide = int(record['collection_slide'], 16)
+          mask = (1 << 64) - 1
+          regressions = []
+          for kind in ('missing', 'stubbed'):
+              allowed = policy.get(kind, {})
+              for owner, value in record.get(kind, {}).items():
+                  for target, count in value.items():
+                      original = hex((int(target, 16) - slide) & mask)
+                      cap = allowed.get(owner, {}).get(original, 0)
+                      if count > cap:
+                          regressions.append((kind, owner, original, count, cap))
+
+          branches = {entry['symbol'] for entry in record.get('native_original_branches', [])}
+          required = sorted(set(policy.get('required_original_branches', [])) - branches)
+          print('prelink failure record:', sys.argv[1])
+          print('record counts:', json.dumps(counts, sort_keys=True))
+          print('policy allows:', json.dumps(allowed_counts, sort_keys=True))
+          print('native original branches:', len(branches))
+          print('policy violations:', len(regressions))
+          for kind, owner, original, count, cap in regressions[:8]:
+              print(f'  {kind} {owner} original {original}: {count} sites (allowed {cap})')
+          if len(regressions) > 8:
+              print(f'  ... {len(regressions) - 8} more')
+          print('missing required original branches:', required)
+          PY
+
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -284,6 +359,10 @@ jobs:
           if-no-files-found: ignore
           path: |
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/logs/
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.failed.json
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.json
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.map.json
+            ${{ runner.temp }}/package.stderr.log
 
       - name: Save ccache
         if: always() && steps.ccache-install.outcome == 'success' && steps.ccache-cache.outputs.cache-hit != 'true'

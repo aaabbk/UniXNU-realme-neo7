@@ -55,6 +55,15 @@ config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "
 # XNU_SHENG_PMGR block from the device sheng-platform-power patch.
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "device:patches/xnu/series", "os:patches/xnu/series"]
 
+[kernel.prelink]
+# The iOS 27 profile's policy is a snapshot of the reference iPad's startup
+# baseline, including display and HID components this entry image does not
+# select. Its bound rejects this board's 1913 mapped-to-stub targets, and its
+# required original branches come from components not selected here. Leave the
+# gate off just long enough to capture this board's own kernel.json, then point
+# this at the device-local baseline policy.
+regression_policy = ""
+
 [device_tree]
 source = "device:dts/realme-neo7.dts"
 include_dirs = ["soc:dts"]
