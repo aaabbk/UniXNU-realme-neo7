@@ -49,33 +49,46 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install the macOS toolchain
+      - name: Cache the prebuilt LLVM toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-19.1.7-macOS-X64
+
+      - name: Install the prebuilt LLVM toolchain
         run: |
           set -eu
-          # The macos-15-intel runner ships Homebrew llvm@20. Use it instead of
-          # building the current llvm formula from source.
-          LLVM_PREFIX="$(brew --prefix llvm@20 2>/dev/null || echo /usr/local/opt/llvm@20)"
-          if [ ! -x "$LLVM_PREFIX/bin/clang" ]; then
-            brew install llvm@20
+          # Homebrew no longer ships bottles for macOS 15 Intel, so llvm/lld
+          # would compile from source. Use the official prebuilt X64 toolchain.
+          if [ ! -d "$RUNNER_TEMP/llvm" ]; then
+            curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+              https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
+            mkdir -p "$RUNNER_TEMP/llvm"
+            python3 - "$RUNNER_TEMP/llvm.tar.xz" "$RUNNER_TEMP/llvm" <<'PY'
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "r:xz") as archive:
+    archive.extractall(sys.argv[2], filter="fully_trusted")
+PY
+            rm -f "$RUNNER_TEMP/llvm.tar.xz"
           fi
-          LLD_PREFIX="$(brew --prefix lld@20 2>/dev/null || echo /usr/local/opt/lld@20)"
-          if [ ! -x "$LLD_PREFIX/bin/lld-link" ]; then
-            brew install lld@20
-          fi
-          LLVM_BIN="$LLVM_PREFIX/bin"
-          LLD_BIN="$LLD_PREFIX/bin"
+          LLVM_DIR="$(dirname "$(dirname "$(find "$RUNNER_TEMP/llvm" -path '*/bin/clang' | head -1)")")"
+          test -x "$LLVM_DIR/bin/clang"
+          test -x "$LLVM_DIR/bin/lld-link"
+          test -x "$LLVM_DIR/bin/llvm-lib"
+          test -x "$LLVM_DIR/bin/llvm-rc"
+          LLVM_BIN="$LLVM_DIR/bin"
           echo "$LLVM_BIN" >> "$GITHUB_PATH"
-          echo "$LLD_BIN" >> "$GITHUB_PATH"
           mkdir -p "$RUNNER_TEMP/edk2-clang"
           for tool in clang llvm-lib llvm-rc; do
             test -x "$LLVM_BIN/$tool"
             ln -sf "$LLVM_BIN/$tool" "$RUNNER_TEMP/edk2-clang/$tool"
           done
-          test -x "$LLD_BIN/lld-link"
-          ln -sf "$LLD_BIN/lld-link" "$RUNNER_TEMP/edk2-clang/lld-link"
+          ln -sf "$LLVM_BIN/lld-link" "$RUNNER_TEMP/edk2-clang/lld-link"
           echo "CLANG_BIN=$RUNNER_TEMP/edk2-clang/" >> "$GITHUB_ENV"
           "$LLVM_BIN/clang" --version | head -1
-          "$LLD_BIN/lld-link" --version | head -1
+          "$LLVM_BIN/lld-link" --version | head -1
 
       - name: Resolve, fetch and build the UEFI FD
         working-directory: UniXNU
