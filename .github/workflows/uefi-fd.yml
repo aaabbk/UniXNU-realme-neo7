@@ -65,12 +65,12 @@ jobs:
               https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
             mkdir -p "$RUNNER_TEMP/llvm"
             python3 - "$RUNNER_TEMP/llvm.tar.xz" "$RUNNER_TEMP/llvm" <<'PY'
-import sys
-import tarfile
+          import sys
+          import tarfile
 
-with tarfile.open(sys.argv[1], "r:xz") as archive:
-    archive.extractall(sys.argv[2], filter="fully_trusted")
-PY
+          with tarfile.open(sys.argv[1], "r:xz") as archive:
+              archive.extractall(sys.argv[2], filter="fully_trusted")
+          PY
             rm -f "$RUNNER_TEMP/llvm.tar.xz"
           fi
           LLVM_DIR="$(dirname "$(dirname "$(find "$RUNNER_TEMP/llvm" -path '*/bin/clang' | head -1)")")"
