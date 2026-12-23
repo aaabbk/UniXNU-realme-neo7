@@ -56,13 +56,12 @@ config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "device:patches/xnu/series", "os:patches/xnu/series"]
 
 [kernel.prelink]
-# The iOS 27 profile's policy is a snapshot of the reference iPad's startup
-# baseline, including display and HID components this entry image does not
-# select. Its bound rejects this board's 1913 mapped-to-stub targets, and its
-# required original branches come from components not selected here. Leave the
-# gate off just long enough to capture this board's own kernel.json, then point
-# this at the device-local baseline policy.
-regression_policy = ""
+# The iOS 27 profile's policy is the reference iPad's startup baseline. This
+# bring-up entry image selects a smaller component set, so use the realme Neo7
+# baseline captured from the first successful prelink (311 missing targets over
+# 479 sites, 1913 mapped-to-stub targets over 2337 sites). This bounds
+# regressions in packaging and is not runtime qualification.
+regression_policy = "scripts/policies/realme-neo7/prelink-regression.json"
 
 [device_tree]
 source = "device:dts/realme-neo7.dts"
