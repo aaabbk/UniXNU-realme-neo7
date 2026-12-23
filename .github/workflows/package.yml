@@ -1,9 +1,9 @@
 name: package
 
-# macOS CI packaging for the realme Neo7 (RMX5060 / RE6022L1) device repository.
-# board.toml [firmware] points at the board UEFI checkout; this workflow uses the
-# aaabbk/uefi-realme-neo7 mirror.
-
+# Full UniXNU packaging for realme Neo7 (RMX5060 / RE6022L1, MT6989).
+# Runs scripts/package.sh from the device repository: deps, preflight, kernel,
+# package, firmware, payload, boot.img and verify. The image is device-specific;
+# download the artifacts and delete the run when done. Never fastboot flash it.
 on:
   workflow_dispatch:
     inputs:
@@ -12,49 +12,252 @@ on:
         type: choice
         options: ["27"]
         default: "27"
+      runner:
+        description: "GitHub macOS runner (macos-15-intel matches the YukinoXNU CI)"
+        type: choice
+        options: ["macos-15-intel", "macos-26"]
+        default: "macos-15-intel"
+      init_data:
+        description: "Create a NEW first-install Data seed (needed when no seed cache exists)"
+        type: boolean
+        default: true
+      unique_chip_id:
+        description: "Optional 8-hex platform seed (empty: secret UNIXNU_UNIQUE_CHIP_ID, else 00000001)"
+        type: string
+        default: ""
+      unixnu_ref:
+        description: "UniXNU core ref; defaults to the commit tested for the UEFI FD"
+        type: string
+        default: "484b8a6c688ff05271750ee98a81ebfb4a422453"
 
 permissions:
   contents: read
 
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   package:
-    runs-on: macos-15-intel
-    timeout-minutes: 240
+    name: Build realme Neo7 boot image
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the device repository
+        uses: actions/checkout@v4
         with:
           path: device
-          submodules: recursive
-      - uses: actions/checkout@v4
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
+          ref: ${{ inputs.unixnu_ref || '484b8a6c688ff05271750ee98a81ebfb4a422453' }}
           path: UniXNU
           submodules: recursive
-      - uses: actions/checkout@v4
+
+      - name: Check out the board UEFI repository
+        uses: actions/checkout@v4
         with:
           repository: aaabbk/uefi-realme-neo7
           ref: realme-neo7
-          token: ${{ secrets.UEFI_REPO_TOKEN || github.token }}
           path: uefi-realme-neo7
           submodules: recursive
-      - name: tools
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Select Xcode
         run: |
-          brew install dtc llvm lld cmake mtools blacktop/tap/ipsw
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-      - name: platform seed
+          set -eu
+          XCODE_DEV=""
+          for candidate in /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app \
+                           /Applications/Xcode_26.1.1.app /Applications/Xcode_26.0.1.app; do
+            if [ -d "$candidate/Contents/Developer" ]; then
+              XCODE_DEV="$candidate/Contents/Developer"
+              break
+            fi
+          done
+          if [ -z "$XCODE_DEV" ]; then
+            LATEST="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+            [ -n "$LATEST" ] && XCODE_DEV="$LATEST/Contents/Developer"
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No Xcode 26 installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Cache the prebuilt LLVM toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-19.1.7-macOS-${{ runner.arch }}
+
+      - name: Install the prebuilt LLVM toolchain
+        run: |
+          set -eu
+          # Homebrew stopped publishing bottles for macOS 15 Intel. Use the
+          # official LLVM 19.1.7 toolchain instead of compiling llvm/lld.
+          if [ ! -d "$RUNNER_TEMP/llvm" ]; then
+            ARCH="$(uname -m)"
+            if [ "$ARCH" = "arm64" ]; then
+              ASSET="LLVM-19.1.7-macOS-ARM64.tar.xz"
+            else
+              ASSET="LLVM-19.1.7-macOS-X64.tar.xz"
+            fi
+            curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/$ASSET"
+            mkdir -p "$RUNNER_TEMP/llvm"
+            python3 - "$RUNNER_TEMP/llvm.tar.xz" "$RUNNER_TEMP/llvm" <<'PY'
+          import sys
+          import tarfile
+
+          with tarfile.open(sys.argv[1], "r:xz") as archive:
+              archive.extractall(sys.argv[2], filter="fully_trusted")
+          PY
+            rm -f "$RUNNER_TEMP/llvm.tar.xz"
+          fi
+          LLVM_DIR="$(dirname "$(dirname "$(find "$RUNNER_TEMP/llvm" -path '*/bin/clang' | head -1)")")"
+          test -x "$LLVM_DIR/bin/clang"
+          test -x "$LLVM_DIR/bin/lld-link"
+          test -x "$LLVM_DIR/bin/llvm-lib"
+          test -x "$LLVM_DIR/bin/llvm-rc"
+          LLVM_BIN="$LLVM_DIR/bin"
+          echo "LLVM_BIN=$LLVM_BIN" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/edk2-clang"
+          for tool in clang llvm-lib llvm-rc; do
+            ln -sf "$LLVM_BIN/$tool" "$RUNNER_TEMP/edk2-clang/$tool"
+          done
+          ln -sf "$LLVM_BIN/lld-link" "$RUNNER_TEMP/edk2-clang/lld-link"
+          echo "CLANG_BIN=$RUNNER_TEMP/edk2-clang/" >> "$GITHUB_ENV"
+          "$LLVM_BIN/clang" --version | head -1
+          "$LLVM_BIN/lld-link" --version | head -1
+
+      - name: Install dtc, unifdef, mtools and ipsw
+        run: |
+          set -eu
+          # dtc/unifdef have x86_64 Sonoma bottles; mtools has no macOS Intel
+          # bottle and is small enough to build. ipsw ships a prebuilt binary.
+          if ! brew install --force-bottle dtc unifdef; then
+            brew install dtc unifdef
+          fi
+          brew install mtools
+
+          ARCH="$(uname -m)"
+          if [ "$ARCH" = "arm64" ]; then
+            IPSW_ASSET="ipsw_3.1.763_macOS_arm64.tar.gz"
+          else
+            IPSW_ASSET="ipsw_3.1.763_macOS_x86_64.tar.gz"
+          fi
+          mkdir -p "$RUNNER_TEMP/ipsw"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/ipsw.tar.gz" \
+            "https://github.com/blacktop/ipsw/releases/download/v3.1.763/$IPSW_ASSET"
+          tar -xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP/ipsw"
+          test -x "$RUNNER_TEMP/ipsw/ipsw"
+          echo "$RUNNER_TEMP/ipsw" >> "$GITHUB_PATH"
+
+          # LLVM tools used by bootimg/payload/prelink. Do NOT put LLVM's clang
+          # first on PATH: XNU links against the selected Xcode toolchain.
+          mkdir -p "$RUNNER_TEMP/llvm-tools"
+          for tool in llvm-objcopy llvm-nm llvm-ar llvm-as llvm-objdump llvm-readobj \
+                      llvm-lib llvm-rc lld-link; do
+            if [ -x "$LLVM_BIN/$tool" ]; then
+              ln -sf "$LLVM_BIN/$tool" "$RUNNER_TEMP/llvm-tools/$tool"
+            fi
+          done
+          echo "$RUNNER_TEMP/llvm-tools" >> "$GITHUB_PATH"
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+
+          sudo -n true
+          for t in dtc fdtget fdtput mformat mcopy unifdef ipsw aea compression_tool \
+                   hdiutil xcodebuild xcrun clang make git cmake ninja openssl sudo; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }
+          done
+          for t in llvm-objcopy llvm-nm; do
+            test -x "$RUNNER_TEMP/llvm-tools/$t" || { echo "missing LLVM tool: $t" >&2; exit 1; }
+          done
+          dtc --version | head -1
+          ipsw version | head -1
+
+      - name: Platform seed
         env:
-          seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          INPUT_SEED: ${{ inputs.unique_chip_id }}
+          SECRET_SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         run: |
-          seed="${seed:-00000001}"
-          [[ "$seed" =~ ^[0-9a-fA-F]{8}$ ]]
-          echo "UNIXNU_UNIQUE_CHIP_ID=$seed" >> "$GITHUB_ENV"
-      - name: package
+          set -eu
+          SEED="${INPUT_SEED:-${SECRET_SEED:-00000001}}"
+          if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "unique_chip_id / UNIXNU_UNIQUE_CHIP_ID must be 8 hex digits, got '$SEED'" >&2
+            exit 1
+          fi
+          SEED="$(printf '%s' "$SEED" | tr 'A-F' 'a-f')"
+          if [ -z "$INPUT_SEED" ] && [ -z "$SECRET_SEED" ]; then
+            echo "::notice::Using public default platform seed 00000001. Set UNIXNU_UNIQUE_CHIP_ID or the unique_chip_id input for this device."
+          fi
+          echo "UNIXNU_UNIQUE_CHIP_ID=$SEED" >> "$GITHUB_ENV"
+
+      - name: Package
         working-directory: device
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi-realme-neo7
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          INIT_DATA: ${{ inputs.init_data }}
+        run: |
+          set -eu
+          if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
+            export UNIXNU_LAB_PASSWORD="password"
+            echo "::warning::UNIXNU_LAB_PASSWORD is not set; using the public default 'password'."
+          fi
+          args=(--os "${{ inputs.os }}" --uefi ../uefi-realme-neo7 --unixnu ../UniXNU)
+          if [ "$INIT_DATA" = true ]; then
+            args+=(--init-data)
+          fi
+          scripts/package.sh "${args[@]}"
+
+      - name: Show boot image receipt
+        if: success()
+        run: |
+          set -eu
+          work="UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7"
+          cat "$work/boot/boot.json"
+          ls -l "$work/boot/boot.img" "$work/payload/payload.img" "$work/kernel/kernel.macho"
+          shasum -a 256 "$work/boot/boot.img"
+
+      - name: Upload boot image
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ inputs.os }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/boot/boot.img
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/boot/boot.json
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/payload/payload.img
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.macho
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/package.manifest.json
+
+      - name: Upload installation seed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installation-seed-${{ inputs.os }}
+          retention-days: 1
+          if-no-files-found: ignore
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/logs/

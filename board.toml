@@ -35,6 +35,21 @@ include = [
 
 [kernel]
 defconfig = "realme-neo7_defconfig"
+# The explicit list is required because format 2 replaces the derived component
+# order with this one. Keep the crypto/pthread archives before the fileset
+# reference build: the iOS 27 profile's prelink consumes
+# build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-libpthread-kernel.py",
+  "component:RamBlock",
+  "component:AppleKeyStoreState",
+  "build-fileset-release-reference.py --tree . --lto",
+]
 config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
 
