@@ -33,16 +33,17 @@ Read `README.md`, `porting.toml` and the official guides before changing anythin
 - Keep UEFI changes in the separate `uefi-realme-neo7` repository once it exists.
 - Device names in resource records must match `[a-z0-9-]+`; this board's ID is `realme-neo7`.
 - No IPSW, firmware, kernelcache, root image, pstore log or generated image is committed here.
-- Builds of XNU/UEFI run only on macOS with the Apple toolchain; this aarch64 Linux host only does
-  static resolution, DTS parsing, hashes and record checks.
+- XNU/UEFI builds run on macOS with the Apple toolchain or on the Ubuntu 24.04 `package-linux`
+  workflow; this aarch64 Linux host only does static resolution, DTS parsing, hashes and record
+  checks. A host build is not a device run.
 
 ## What is pending (do not fake)
 
 | Item | State |
 | --- | --- |
-| `uefi-realme-neo7` firmware | source repository exists; FD not built or run (M2) |
-| 16 KiB CPU page size | requested in `[arch]` + defconfig; not verified against a build (D2 gate) |
+| `uefi-realme-neo7` firmware | host-built by CI run 51465075264 (FD sha256 `56c4f595...`); not run (M2) |
+| 16 KiB CPU page size | host-verified in the built kernel (`kernel.json` `page_size=16384`); device run pending (D2 gate) |
 | `owned_memory_size` for 16 GiB | not set (M3) |
 | `root_match_volume_uuid` / iPhone iOS 27 root | not set (M4, owner decision) |
 | `NativeMtkUfs` / display / input / GPU components | not selected yet (M4/M5) |
-| Device run | none; no hardware claim exists |
+| Device run | none; boot.img is host-built only, `hardware_tested=false`, and no hardware claim exists |
