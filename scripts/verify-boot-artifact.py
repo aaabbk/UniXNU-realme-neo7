@@ -122,12 +122,23 @@ def read_fat32(path):
     return data, files, read_chain
 
 
+def adt_property(data, name):
+    """Return the value of one 32-byte-named Apple device tree property."""
+    name = name.encode()
+    for offset in range(0, len(data) - 36 + 1, 4):
+        if data[offset:offset + 32].split(b'\0', 1)[0] == name:
+            length = struct.unpack_from('<I', data, offset + 32)[0]
+            assert offset + 36 + length <= len(data), f'ADT property {name!r} exceeds the tree'
+            return data[offset + 36:offset + 36 + length]
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('artifacts', type=Path, help='directory containing boot/, kernel/, payload/ and package.manifest.json')
     parser.add_argument('--board', type=Path, default=Path(__file__).resolve().parent.parent / 'board.toml')
     parser.add_argument('--fd-size', type=lambda value: int(value, 0), default=0x200000)
-    parser.add_argument('--fd-base', type=lambda value: int(value, 0), default=0x42000000,
+    parser.add_argument('--fd-base', type=lambda value: int(value, 0), default=0x44000000,
                         help='expected BootShim text_offset / UEFI FD load address')
     args = parser.parse_args()
     root = args.artifacts
@@ -162,6 +173,7 @@ def main():
     assert struct.unpack_from('<Q', combined, 0x10)[0] == len(combined), 'ARM64 image_size not updated for embedded payload'
     assert struct.unpack_from('<Q', combined, 0x08)[0] == args.fd_base, 'ARM64 text_offset does not equal FD_BASE'
     assert combined[56:60] == b'ARM\x64', 'BootShim ARM64 header missing'
+    assert len(combined) <= args.fd_base - 0x40000000, 'BootShim image reaches the relocated UEFI FD'
 
     shim_bytes = boot['shim_bytes']
     payload_at = combined.find(b'UNXNFAT1', shim_bytes)
@@ -203,8 +215,23 @@ def main():
         assert size <= len(read_chain(cluster)), f'size exceeds allocation for {name}'
         assert sha256(read_chain(cluster)[:size]) == digest, f'payload hash mismatch for {name}'
     assert '/EFI/UniXNU/Payloads/kernel.macho.adt' in files
+    android_name = '/EFI/UniXNU/Payloads/android.kernel'
+    assert android_name in files, 'payload android kernel missing'
+    android_cluster, android_size = files[android_name]
+    android_kernel = read_chain(android_cluster)[:android_size]
+    assert sha256(android_kernel) == board['payload']['android_kernel_sha256'], 'Android kernel hash mismatch'
+    assert android_kernel[56:60] == b'ARM\x64', 'Android kernel is not an arm64 Image'
+    assert struct.unpack_from('<Q', android_kernel, 8)[0] == 0, 'Android Image wants a nonzero text_offset'
+    android_image_size = struct.unpack_from('<Q', android_kernel, 16)[0]
+    assert android_size <= android_image_size <= 0x02400000, 'Android Image does not fit the staging window'
+    adt_cluster, adt_size = files['/EFI/UniXNU/Payloads/kernel.macho.adt']
+    adt = read_chain(adt_cluster)[:adt_size]
+    packed = adt_property(adt, 'PackedRAMDisk')
+    assert packed == bytes(16), 'ADT does not reserve a PackedRAMDisk hand-off'
+    assert adt_property(adt, 'RAMDisk') is None, 'ADT still reserves a dense RAMDisk'
     config = read_chain(files['/EFI/UniXNU/unixnu.toml'][0])[:files['/EFI/UniXNU/unixnu.toml'][1]].decode()
     assert 'args = "-v serial=3"' in config and 'timeout = 3' in config, 'payload boot config mismatch'
+    assert 'type = "efi"' in config and f'path = "{board["payload"]["android_entry"]}"' in config, 'Android menu entry missing'
     assert b'-v serial=3' not in cmdline or cmdline.rstrip(b'\0') == b'-v serial=3', 'unexpected boot header command line'
 
     print('boot.img:', len(data), 'bytes,', sha256(data))
@@ -216,6 +243,8 @@ def main():
     print('payload.img:', payload_size, 'bytes,', sha256(fat))
     print('kernel.macho:', kernel_path.stat().st_size, 'bytes,', sha256(kernel_path.read_bytes()))
     print('  fileset/kernel cpusubtype', hex(fileset_subtype), hex(member_subtype))
+    print('  Android Image', android_size, 'bytes, Image size', android_image_size, ',', sha256(android_kernel))
+    print('  ADT PackedRAMDisk reserved; Android menu entry uses', board['payload']['android_entry'])
     print('  page_size', kernel_record['page_size'], 'missing sites', sum(sum(v.values()) for v in kernel_record['missing'].values()), 'stubbed sites', sum(sum(v.values()) for v in kernel_record['stubbed'].values()))
     print('OK')
 

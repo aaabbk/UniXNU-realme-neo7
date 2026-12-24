@@ -133,6 +133,13 @@ timeout = 3
 # Chinese is this device repository's default boot-menu language.
 boot_menu_language = "zh-CN"
 kernel_args = ["-v", "serial=3"]
+# Android chainload entry. The CI extracts the stock arm64 Image from the
+# captured boot partition (YukinoXNU inputs/realme-RE6022L1/boot.base.img);
+# embedding it in the payload means Android never reads UFS from this firmware.
+android_kernel = "build/android-kernel.raw"
+android_kernel_sha256 = "7ff5290ed8fe12791c86e5205300076bcf6bf200082968c2ff9ead96b9465bc5"
+android_title = "Android"
+android_entry = "fv:55D038AD-996B-44BA-B48F-33F5798DF8F4"
 
 [payload.runtime]
 # Values for the runtime payload inputs; verified against the OS profile during M3.
@@ -153,6 +160,10 @@ trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache"]
 # iPadOS 27 chip ID; unique_chip_id stays required so CI/scripts must pass a seed.
 chip_id = "8142"
 unique_chip_id = "required"
+# The 64 GiB Data seed is DBRDISK1 packed. Announce PackedRAMDisk so DarwinBoot
+# hands the extent table to the kernel instead of expanding 64 GiB into the
+# boot window; v3 omitted it and returned EFI_BAD_BUFFER_SIZE before XNU.
+packed_data_ramdisk = true
 # M3: owned_memory_size (16 GiB board, not rothko's 8 GiB) is decided from the
 # firmware memory map and the reserved regions before the first XNU handoff.
 # M4: root_match_volume_uuid comes from the root image chosen for the iPhone iOS 27 profile.

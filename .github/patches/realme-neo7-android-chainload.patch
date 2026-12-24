@@ -1,0 +1,59 @@
+diff --git a/scripts/unixnu/payload.py b/scripts/unixnu/payload.py
+index ef2f7df..f79a67a 100644
+--- a/scripts/unixnu/payload.py
++++ b/scripts/unixnu/payload.py
+@@ -193,6 +193,24 @@ def build(ctx, kernel=None):
+     adt = spec.get('adt', {})
+     if adt.get('unique_chip_id') == 'required' and not seed:
+         raise Error('the platform seed is not stored in any repository: pass --unique-chip-id HEX (or UNIXNU_UNIQUE_CHIP_ID)')
++    android = None
++    if spec.get('android_kernel'):
++        android = expand(spec['android_kernel'])
++        if not android.is_file():
++            raise Error(f'Android kernel not found: {spec["android_kernel"]}')
++        allowed = spec.get('android_kernel_sha256')
++        if allowed and sha256_file(android) != allowed:
++            raise Error('Android kernel hash does not match board.toml [payload] android_kernel_sha256')
++        android_bytes = android.read_bytes()
++        if len(android_bytes) < 64 or android_bytes[56:60] != b'ARM\x64':
++            raise Error('Android kernel is not an arm64 Image')
++        if int.from_bytes(android_bytes[8:16], 'little') != 0:
++            raise Error('Android Image wants a nonzero text_offset')
++        expanded = int.from_bytes(android_bytes[16:24], 'little')
++        if expanded < len(android_bytes) or expanded > 0x02400000:
++            raise Error('Android Image does not fit the 0x45280000 staging window')
++        if not str(spec.get('android_entry', '')).startswith('fv:'):
++            raise Error('board.toml [payload] android_entry must be fv:<GUID>')
+     out, image, report = paths(ctx)
+     stage = out / 'stage'
+     shutil.rmtree(stage, ignore_errors=True)
+@@ -226,6 +244,8 @@ def build(ctx, kernel=None):
+         shutil.copyfile(policies, payloads / 'kernel.macho.vroot')
+     if data:
+         shutil.copyfile(data, payloads / 'scratch-data.img')
++    if android:
++        shutil.copyfile(android, payloads / 'android.kernel')
+     if ctx.schema_version == 2:
+         from .devicetree import compile_hardware, generate
+         dtb = compile_hardware(ctx)
+@@ -287,6 +307,9 @@ def build(ctx, kernel=None):
+         config += (f'[[entry]]\nid = "install"\ntitle = {json.dumps(install.get("title", install_title), ensure_ascii=False)}\n'
+                    f'confirm = {json.dumps(install["confirm"])}\nconfirm_titles = {json.dumps(titles)}\nconfirm_args = {json.dumps(extra)}\n'
+                    f'type = "xnu"\npath = "Payloads/kernel.macho"\n{initrd}args = "{line}"\n')
++    if android:
++        config += (f'[[entry]]\nid = "android"\ntitle = {json.dumps(spec.get("android_title", "Android"), ensure_ascii=False)}\n'
++                   f'type = "efi"\npath = {json.dumps(spec["android_entry"])}\n')
+     # A loaded configuration replaces the built-in menu (UniXNULib Config.c) and with it that menu's Restart and Power off.
+     reset_title = '\u91cd\u542f' if zh else 'Restart'
+     shutdown_title = '\u5173\u673a' if zh else 'Power off'
+@@ -306,7 +329,9 @@ def build(ctx, kernel=None):
+     data_report = {'kernel_sha256': sha256_file(kernel), 'payload_kernel_sha256': sha256_file(payloads / 'kernel.macho'),
+                    'adt_sha256': sha256_file(payloads / 'kernel.macho.adt'), 'kernel_args': line,
+                    'trust_cache_sha256': sha256_file(trust) if trust else None, 'gpu_addon_sha256': sha256_file(addon) if addon else None,
+-                   'data_ramdisk_sha256': sha256_file(data) if data else None, 'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(spec.get('panic_screen')),
++                   'data_ramdisk_sha256': sha256_file(data) if data else None,
++                   'android_kernel_sha256': sha256_file(android) if android else None,
++                   'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(spec.get('panic_screen')),
+                    'payload_sha256': sha256_file(image), 'payload_bytes': image.stat().st_size, 'hardware_tested': False}
+     report.write_text(json.dumps(data_report, indent=2) + '\n')
+     shutil.rmtree(stage)
