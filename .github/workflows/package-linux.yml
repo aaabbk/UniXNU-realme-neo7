@@ -232,9 +232,31 @@ jobs:
         run: |
           set -eu
           mkdir -p seed
-          gh run download "${{ inputs.seed_run_id }}" \
-            -R "${{ github.repository }}" \
-            -n "installation-seed-${{ inputs.os }}" -D seed
+          if ! gh run download "${{ inputs.seed_run_id }}" \
+              -R "${{ github.repository }}" \
+              -n "installation-seed-${{ inputs.os }}" -D seed; then
+            echo "::warning::installation-seed-${{ inputs.os }} is unavailable; extracting the seed from the linux-images artifact of run ${{ inputs.seed_run_id }}"
+            rm -rf seed-image
+            gh run download "${{ inputs.seed_run_id }}" \
+              -R "${{ github.repository }}" \
+              -n "linux-images-${{ inputs.os }}" -D seed-image
+            python3 - <<'PY'
+          import importlib.util
+          import pathlib
+
+          verifier = pathlib.Path('device/scripts/verify-boot-artifact.py')
+          spec = importlib.util.spec_from_file_location('verify_boot_artifact', verifier)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+
+          payload = pathlib.Path('seed-image/payload/payload.img')
+          _fat, files, read_chain = module.read_fat32(payload)
+          node = files['/EFI/UniXNU/Payloads/scratch-data.img']
+          data = read_chain(node[0])[:node[1]]
+          pathlib.Path('seed/data.dbr').write_bytes(data)
+          print('extracted scratch-data.img', len(data), 'bytes')
+          PY
+          fi
           test -s seed/data.dbr
           sha256sum seed/data.dbr
 
