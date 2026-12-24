@@ -50,19 +50,20 @@ index 3a49734..46553e8 100644
  	const uint32_t idx = get_cons_ops_index();
 diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
 new file mode 100644
-index 0000000..a471925
+index 0000000..d4f0a31
 --- /dev/null
 +++ b/osfmk/kern/realme_neo7_ramoops.c
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,147 @@
 +// SPDX-License-Identifier: MIT
 +/*
 + * Realme Neo7 (MT6989) XNU console mirror.
 + *
 + * The stock Android command line reserves ramoops at 0x48090000, 0xe0000
-+ * bytes, with console_size=0x40000 and pmsg_size=0x80000.  With the kernel's
-+ * default 0x20000 dmesg area that puts the console zone at 0x480b0000; the
-+ * UEFI FrameBufferSerialPortLib already writes the pmsg zone at 0x480f0000.
-+ * No ECC is configured, so the zone is the plain Linux DBGC ring:
++ * bytes, with pmsg_size=0x80000.  The layout puts the pmsg zone at 0x480f0000,
++ * the same DBGC ring the UEFI FrameBufferSerialPortLib already appends to.
++ * The Android kernel console zone is elsewhere and is owned by Android; XNU
++ * deliberately does not write it.  No ECC is configured, so the pmsg zone is
++ * the plain Linux DBGC ring:
 + *   { u32 sig = 0x43474244, u32 start, u32 size, u8 data[] }
 + *
 + * The writer maps the zone after arm_vm_init and stops buffering console text
@@ -78,7 +79,7 @@ index 0000000..a471925
 +
 +#define RAMOOPS_SIG         0x43474244u
 +#define RAMOOPS_HEADER      12u
-+#define RAMOOPS_DEFAULT_SZ  0x40000u
++#define RAMOOPS_DEFAULT_SZ  0x80000u
 +#define RAMOOPS_EARLY_MAX   4096u
 +
 +static volatile uint8_t *ramoops_zone;
@@ -185,6 +186,7 @@ index 0000000..a471925
 +	ramoops_size = ramoops_get32(ramoops_zone + 8);
 +	if (ramoops_get32(ramoops_zone) != RAMOOPS_SIG ||
 +	    ramoops_size > ramoops_data_size ||
++	    ramoops_start >= ramoops_data_size ||
 +	    ramoops_start > ramoops_size) {
 +		ramoops_put32(ramoops_zone, RAMOOPS_SIG);
 +		ramoops_start = 0;
@@ -201,7 +203,7 @@ index 0000000..a471925
 +}
 diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 new file mode 100644
-index 0000000..4473c97
+index 0000000..cea0d61
 --- /dev/null
 +++ b/osfmk/kern/realme_neo7_ramoops.h
 @@ -0,0 +1,10 @@
@@ -209,8 +211,8 @@ index 0000000..4473c97
 +#ifndef KERN_REALME_NEO7_RAMOOPS_H
 +#define KERN_REALME_NEO7_RAMOOPS_H
 +/*
-+ * Mirror the XNU console into the stock Android ramoops console zone, so the
-+ * next Android boot exposes the text as /sys/fs/pstore/console-ramoops-0.
++ * Mirror the XNU console into the pmsg DBGC ring that UEFI already uses, so a
++ * reboot can read XNU and UEFI text without touching the Android console zone.
 + */
 +void realme_neo7_ramoops_init(void);
 +void realme_neo7_ramoops_putc(char c);

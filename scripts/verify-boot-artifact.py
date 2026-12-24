@@ -232,10 +232,11 @@ def main():
     assert packed == bytes(16), 'ADT does not reserve a PackedRAMDisk hand-off'
     assert adt_property(adt, 'RAMDisk') is None, 'ADT still reserves a dense RAMDisk'
     config = read_chain(files['/EFI/UniXNU/unixnu.toml'][0])[:files['/EFI/UniXNU/unixnu.toml'][1]].decode()
-    assert 'args = "-v serial=3 debug=0x14e -enable_kprintf_spam ramoops=0x480b0000 ramoops_size=0x40000"' in config \
+    assert 'args = "-v serial=3 debug=0x14e -enable_kprintf_spam ramoops=0x480f0000 ramoops_size=0x80000"' in config \
         and 'timeout = 3' in config, \
         'payload boot config mismatch'
     assert 'type = "efi"' in config and f'path = "{board["payload"]["android_entry"]}"' in config, 'Android menu entry missing'
+    assert f'path = "{board["payload"]["log_entry"]}"' in config, 'log menu entry missing'
     assert b'-v serial=3' not in cmdline or cmdline.rstrip(b'\0') == b'-v serial=3', 'unexpected boot header command line'
 
     print('boot.img:', len(data), 'bytes,', sha256(data))
@@ -248,7 +249,7 @@ def main():
     print('kernel.macho:', kernel_path.stat().st_size, 'bytes,', sha256(kernel_path.read_bytes()))
     print('  fileset/kernel cpusubtype', hex(fileset_subtype), hex(member_subtype))
     print('  Android Image', android_size, 'bytes, Image size', android_image_size, ',', sha256(android_kernel))
-    print('  ADT PackedRAMDisk reserved; XNU console -> ramoops 0x480b0000; Android menu entry uses', board['payload']['android_entry'])
+    print('  ADT PackedRAMDisk reserved; XNU console -> ramoops pmsg 0x480f0000; Android menu entry uses', board['payload']['android_entry'])
     print('  page_size', kernel_record['page_size'], 'missing sites', sum(sum(v.values()) for v in kernel_record['missing'].values()), 'stubbed sites', sum(sum(v.values()) for v in kernel_record['stubbed'].values()))
     print('OK')
 

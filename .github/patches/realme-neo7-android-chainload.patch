@@ -1,8 +1,8 @@
 diff --git a/scripts/unixnu/payload.py b/scripts/unixnu/payload.py
-index ef2f7df..f79a67a 100644
+index ef2f7df..826bed3 100644
 --- a/scripts/unixnu/payload.py
 +++ b/scripts/unixnu/payload.py
-@@ -193,6 +193,24 @@ def build(ctx, kernel=None):
+@@ -193,6 +193,26 @@ def build(ctx, kernel=None):
      adt = spec.get('adt', {})
      if adt.get('unique_chip_id') == 'required' and not seed:
          raise Error('the platform seed is not stored in any repository: pass --unique-chip-id HEX (or UNIXNU_UNIQUE_CHIP_ID)')
@@ -24,10 +24,12 @@ index ef2f7df..f79a67a 100644
 +            raise Error('Android Image does not fit the 0x45280000 staging window')
 +        if not str(spec.get('android_entry', '')).startswith('fv:'):
 +            raise Error('board.toml [payload] android_entry must be fv:<GUID>')
++    if spec.get('log_entry') and not str(spec['log_entry']).startswith('fv:'):
++        raise Error('board.toml [payload] log_entry must be fv:<GUID>')
      out, image, report = paths(ctx)
      stage = out / 'stage'
      shutil.rmtree(stage, ignore_errors=True)
-@@ -226,6 +244,8 @@ def build(ctx, kernel=None):
+@@ -226,6 +246,8 @@ def build(ctx, kernel=None):
          shutil.copyfile(policies, payloads / 'kernel.macho.vroot')
      if data:
          shutil.copyfile(data, payloads / 'scratch-data.img')
@@ -36,17 +38,20 @@ index ef2f7df..f79a67a 100644
      if ctx.schema_version == 2:
          from .devicetree import compile_hardware, generate
          dtb = compile_hardware(ctx)
-@@ -287,6 +307,9 @@ def build(ctx, kernel=None):
+@@ -287,6 +309,12 @@ def build(ctx, kernel=None):
          config += (f'[[entry]]\nid = "install"\ntitle = {json.dumps(install.get("title", install_title), ensure_ascii=False)}\n'
                     f'confirm = {json.dumps(install["confirm"])}\nconfirm_titles = {json.dumps(titles)}\nconfirm_args = {json.dumps(extra)}\n'
                     f'type = "xnu"\npath = "Payloads/kernel.macho"\n{initrd}args = "{line}"\n')
 +    if android:
 +        config += (f'[[entry]]\nid = "android"\ntitle = {json.dumps(spec.get("android_title", "Android"), ensure_ascii=False)}\n'
 +                   f'type = "efi"\npath = {json.dumps(spec["android_entry"])}\n')
++    if spec.get('log_entry'):
++        config += (f'[[entry]]\nid = "logs"\ntitle = {json.dumps(spec.get("log_title", "Logs"), ensure_ascii=False)}\n'
++                   f'type = "efi"\npath = {json.dumps(spec["log_entry"])}\n')
      # A loaded configuration replaces the built-in menu (UniXNULib Config.c) and with it that menu's Restart and Power off.
      reset_title = '\u91cd\u542f' if zh else 'Restart'
      shutdown_title = '\u5173\u673a' if zh else 'Power off'
-@@ -306,7 +329,9 @@ def build(ctx, kernel=None):
+@@ -306,7 +334,9 @@ def build(ctx, kernel=None):
      data_report = {'kernel_sha256': sha256_file(kernel), 'payload_kernel_sha256': sha256_file(payloads / 'kernel.macho'),
                     'adt_sha256': sha256_file(payloads / 'kernel.macho.adt'), 'kernel_args': line,
                     'trust_cache_sha256': sha256_file(trust) if trust else None, 'gpu_addon_sha256': sha256_file(addon) if addon else None,
