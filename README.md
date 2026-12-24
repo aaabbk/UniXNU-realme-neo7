@@ -79,7 +79,8 @@ roots and the ADT identity. The final iPhone iOS 27 profile/root is a later deci
 ## Porting record
 
 `porting.toml` is the shared maintainer/agent record. It follows the official schema and currently
-has 14 areas, all `planned` except `configuration`. See the
+has 14 areas: `packaging`, `firmware` and `memory` are `host-verified`, `configuration` is
+`implemented`, and the remaining areas are `planned`. See the
 [record guide](https://unixnu.com/porting/records).
 
 ## References
