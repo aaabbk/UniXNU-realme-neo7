@@ -69,8 +69,10 @@ roots and the ADT identity. The final iPhone iOS 27 profile/root is a later deci
    `CONFIG_XNU_ARM64_16K_PAGES=y` produced a kernel whose `kernel.json` reports `page_size = 16384`
    (host-verified, plan D2).
 2. **UEFI build** — `../uefi-realme-neo7` built a 2 MiB FD in run `51465075264` (sha256
-   `56c4f595...`), but it has not been run. `FD_BASE`/BootShim source addresses still need the
-   memory-map check before a device boot.
+   `56c4f595...`), but it has not been run. That image has a `0x1EE4150`-byte shim+FD+payload
+   at `0x40000000..0x41EE4150`; the UEFI source now moves `FD_BASE` to `0x42000000`, reserves
+   BootShim Source `0x40000000+0x1EE5000`, and moves UEFI Stack/DXE Heap to
+   `0x42200000`/`0x42280000`. That layout has not been rebuilt yet.
 3. **Payload storage/root** — `owned_memory_size` for 16 GiB, the root-match UUID and the final
    iOS 27 root are pending (M3/M4). Do not copy rothko's 8 GiB values.
 4. **Device run** — none. The image is host-verified packaging only; the prelink has 479

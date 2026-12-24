@@ -87,8 +87,10 @@ embedded payload FAT tree and receipt check.
 
 ## Remaining gates
 
-- `FD_BASE=0x40400000` and the BootShim source address `0x201000` are still placeholders; the
-  live firmware memory map and load window must be confirmed before a device boot.
+- The source now sets `FD_BASE=0x42000000`, reserves BootShim Source `0x40000000+0x1EE5000`
+  and moves UEFI Stack/DXE Heap to `0x42200000`/`0x42280000` for the embedded-payload image
+  (`0x1EE4150` bytes at `0x40000000..0x41EE4150`). This layout is not rebuilt or
+  device-validated, and the live firmware memory map and load window still need confirmation.
 - `payload.adt.owned_memory_size` for this 16 GiB board and the root-match UUID are still
   pending (M3/M4). Do not copy rothko's 8 GiB values.
 - `NativeMtkUfs`, SoftwareAES/RamBlock, display, input and GPU components are not selected yet
