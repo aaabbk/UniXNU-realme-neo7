@@ -1,0 +1,3 @@
+# Device patches that need the post-OS context (boot_progress and the
+# serial_console hook that zzz-boot-progress.patch introduces).
+realme-neo7-ramoops-console.patch

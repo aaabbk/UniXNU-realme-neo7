@@ -196,6 +196,8 @@ def main():
     assert fileset_subtype == member_subtype, (
         f'fileset/native kernel cpusubtype mismatch: {fileset_subtype:#x} vs {member_subtype:#x}; '
         'DarwinBoot would return Load Error')
+    assert b'REALME NEO7 XNU boot (UniXNU ramoops)' in kernel_data, \
+        'XNU ramoops console writer missing from the kernel'
 
     for name, path in (('boot.img', boot_path), ('kernel.macho', kernel_path), ('payload.img', payload_path)):
         output = manifest['outputs'][name]
@@ -230,7 +232,9 @@ def main():
     assert packed == bytes(16), 'ADT does not reserve a PackedRAMDisk hand-off'
     assert adt_property(adt, 'RAMDisk') is None, 'ADT still reserves a dense RAMDisk'
     config = read_chain(files['/EFI/UniXNU/unixnu.toml'][0])[:files['/EFI/UniXNU/unixnu.toml'][1]].decode()
-    assert 'args = "-v serial=3"' in config and 'timeout = 3' in config, 'payload boot config mismatch'
+    assert 'args = "-v serial=3 debug=0x14e -enable_kprintf_spam ramoops=0x480b0000 ramoops_size=0x40000"' in config \
+        and 'timeout = 3' in config, \
+        'payload boot config mismatch'
     assert 'type = "efi"' in config and f'path = "{board["payload"]["android_entry"]}"' in config, 'Android menu entry missing'
     assert b'-v serial=3' not in cmdline or cmdline.rstrip(b'\0') == b'-v serial=3', 'unexpected boot header command line'
 
@@ -244,7 +248,7 @@ def main():
     print('kernel.macho:', kernel_path.stat().st_size, 'bytes,', sha256(kernel_path.read_bytes()))
     print('  fileset/kernel cpusubtype', hex(fileset_subtype), hex(member_subtype))
     print('  Android Image', android_size, 'bytes, Image size', android_image_size, ',', sha256(android_kernel))
-    print('  ADT PackedRAMDisk reserved; Android menu entry uses', board['payload']['android_entry'])
+    print('  ADT PackedRAMDisk reserved; XNU console -> ramoops 0x480b0000; Android menu entry uses', board['payload']['android_entry'])
     print('  page_size', kernel_record['page_size'], 'missing sites', sum(sum(v.values()) for v in kernel_record['missing'].values()), 'stubbed sites', sum(sum(v.values()) for v in kernel_record['stubbed'].values()))
     print('OK')
 
