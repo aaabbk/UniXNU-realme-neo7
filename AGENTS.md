@@ -41,7 +41,7 @@ Read `README.md`, `porting.toml` and the official guides before changing anythin
 
 | Item | State |
 | --- | --- |
-| `uefi-realme-neo7` firmware | host-built by CI run 51465075264 (FD sha256 `56c4f595...`); not run (M2) |
+| `uefi-realme-neo7` firmware | host-built by CI run 51499471332 from `4830e304cd` (FD sha256 `1a02716e...`, BootShim `text_offset=0x42000000`); not run (M2) |
 | 16 KiB CPU page size | host-verified in the built kernel (`kernel.json` `page_size=16384`); device run pending (D2 gate) |
 | `owned_memory_size` for 16 GiB | not set (M3) |
 | `root_match_volume_uuid` / iPhone iOS 27 root | not set (M4, owner decision) |

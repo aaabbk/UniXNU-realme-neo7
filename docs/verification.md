@@ -1,59 +1,86 @@
 # Verification record
 
-**State (2026-12-23):** Ubuntu 24.04 CI run `51465075264` completed the first full UniXNU
-package for realme Neo7: XNU kernel, payload and Android boot v4 `boot.img`. The artifacts were
-downloaded and checked on the host. No device run has happened and no hardware boot is claimed.
+**State (2026-12-24):** Ubuntu 24.04 CI run `51499471332` rebuilt the full UniXNU package for
+realme Neo7 after moving `FD_BASE` past the embedded payload: XNU kernel, payload, 2 MiB UEFI FD
+and Android boot v4 `boot.img`. The artifacts were downloaded and checked on the host, including
+the BootShim `text_offset` and the memory-map descriptors inside the extracted FD. No device run
+has happened and no hardware boot is claimed. Run `51465075264` is superseded; it used the old
+`FD_BASE=0x40400000`.
 
-**Build revisions:** device `f1a590d994e9dd7baaafa6255000ee2ab3f15938`,
-UEFI `8bf1738d570883b27d0c15b2cda03c18c7907865`, UniXNU
+**Build revisions:** device `f526058c80d2f1a2180e5ed79b0cde8aeea2453f`,
+UEFI `4830e304cd097baf77294a1630f750abfe3863c5`, UniXNU
 `484b8a6c688ff05271750ee98a81ebfb4a422453`, XNU feed
 `ac9718fb1af618d5ce8678d0dc6e8a58f252216f`.
 
-## Full CI package (2026-12-23, Ubuntu 24.04)
+## Full CI package (2026-12-24, Ubuntu 24.04)
 
-Run `51465075264` (`package-linux`, `main`) resolved 6 components and 101 XNU patch entries and
+Run `51499471332` (`package-linux`, `main`) resolved 6 components and 101 XNU patch entries and
 completed these stages: kernel, prelink, UniXNU package, payload, firmware, boot image and
 manifest verify. The `linux-images-27` artifact was downloaded to
-`work/ci/run-51465075264-artifacts` and every output hash was recomputed.
-`python3 scripts/verify-boot-artifact.py <artifact-dir>` performs the independent boot header,
-embedded payload FAT tree and receipt check.
+`/root/XNU/work/ci/run-51499471332-artifacts` and every output hash was recomputed.
+`python3 scripts/verify-boot-artifact.py <artifact-dir>` checks the boot header, the BootShim
+`text_offset` (default `0x42000000`), the embedded payload FAT tree and every receipt hash.
 
 | Output | Size | SHA-256 | Checks |
 | --- | ---: | --- | --- |
-| `kernel.macho` | 95,158,272 B | `c69a1b942e0c8189f3ef096e18053fcc17149a37607078f680398c2f8c66ed06` | MH_FILESET; `page_size=16384`; `collection_slide=0x1f000000000`; prelink record `mapping_complete=false`, `loadable=false`, `runtime_qualified=false` |
-| `payload.img` | 201,326,592 B | `2cff31ceaf9babdc5a433c94a04287f3d073c38b606ce3b1224316d4b7d6000b` | 192 MiB FAT32, label `UNIXNU`; contains `kernel.macho` with the same hash as above |
-| `boot.img` | 30,863,360 B | `ca148c9125797c1f6d5dc02da463969f1eb66c71dccfcec3abbfcdb85711571b` | Android boot v4; header 1584 B; kernel field 30,851,240 B; ramdisk slot 0 B; embedded payload; `hardware_tested=false` |
+| `kernel.macho` | 95,158,272 B | `da4d71d01f35f6a6277e8936a2afb41ebc478f4082bf2b0853f4e19e558b5055` | MH_FILESET; `page_size=16384`; `collection_slide=0x1f000000000`; prelink record `mapping_complete=false`, `loadable=false`, `runtime_qualified=false` |
+| `payload.img` | 201,326,592 B | `9d33e5a087205ff1c211cea08604e30fa2e53d32a691ffd9fe0651b2a22845ab` | 192 MiB FAT32, label `UNIXNU`; contains `kernel.macho` with the same hash as above |
+| `boot.img` | 30,863,360 B | `b93a5799ac1b848c4489c99d90d74f10e71acca8fc878ff9b1f41ced0fe38cc6` | Android boot v4; header 1584 B; kernel field 30,852,777 B; ramdisk slot 0 B; `text_offset=0x42000000`; `image_size=0x1EE4150`; `hardware_tested=false` |
 
 ### boot.img
 
 - `boot.img` is 30,863,360 B = **45.99%** of the 64 MiB `boot_a` limit (67,108,864 B).
 - Header: `ANDROID!`, `header_version=4`, `header_size=1584`, `signature_size=4096`,
-  `kernel_size=30,851,240`, `ramdisk_size=0`, page size 4096.
-- The kernel field is a gzip stream of 30,388,824 B followed by a 462,416 B appended DTB.
+  `kernel_size=30,852,777`, `ramdisk_size=0`, page size 4096.
+- The kernel field is a gzip stream of 30,390,361 B followed by a 462,416 B appended DTB.
   The DTB SHA-256 `9fe08517b8ef26752c70b1214499f182e55faf9809e564c715506873dd9511c3`
   matches `boot.json` and the preflight `boot-vendor.dtb` copy.
-- Decompressing the kernel field gives 32,391,504 B:
+- Decompressing the kernel field gives 32,391,504 B (`0x1EE4150`):
   **336 B BootShim + 2,097,152 B UEFI FD + 30,294,016 B encoded (uefi-chunks) payload**.
-  `UNXNFAT1` starts at offset 2,097,488. The encoded payload decodes to the 192 MiB
-  `payload.img`; the board limit `ramdisk_max_bytes` is 67,108,864 B.
-- `boot.json` reports `kernel_sha256=ff1916d0...` (SHA-256 of the 30,851,240 B kernel field),
-  `fd_sha256=selected_fd_sha256=56c4f5950c5a9b677c586c29ac812d6d1f384ce4c766fd1e0cfc56b1b56b504a`,
+  `UNXNFAT1` starts at offset 2,097,488 (`0x40200150`); the encoded payload ends at
+  `0x41EE4150`. It decodes to the 192 MiB `payload.img`; the board limit `ramdisk_max_bytes`
+  is 67,108,864 B.
+- The BootShim ARM64 header has `text_offset=0x42000000`, `image_size=0x1EE4150` and the
+  `ARM\x64` magic. `text_offset` is the `FD_BASE` load address, so the FD no longer overlaps
+  the embedded payload.
+- `boot.json` reports `kernel_sha256=f2a8a5ed...` (SHA-256 of the 30,852,777 B kernel field),
+  `fd_sha256=selected_fd_sha256=1a02716e9aaf210f87165d546bec4253139442c20029be7fa65a679d637b4a72`,
   `image_sha256` equal to the file hash above, and `image_bytes=30,863,360`.
 - The boot image header command line is empty; the kernel arguments live in the payload's
   `/EFI/UniXNU/unixnu.toml` as `args = "-v serial=3"`.
+
+### UEFI FD and memory map
+
+- The FD was extracted from `combined[336:336+2,097,152]` to
+  `work/ci/fd-51499471332/SILICIUM_UEFI.fd`; its SHA-256
+  `1a02716e9aaf210f87165d546bec4253139442c20029be7fa65a679d637b4a72` matches `boot.json`.
+- The built FD contains the strings `BootShim Source`, `Free 01`, `UEFI Stack`, `DXE Heap`
+  and `Payload Mailbox`, and one each of the descriptor `(base, size)` pairs
+  `(0x40000000, 0x1EE5000)` (BootShim Source, Reserved), `(0x42000000, 0x200000)` (UEFI FD),
+  `(0x42200000, 0x40000)` (UEFI Stack) and `(0x42280000, 0x1000000)` (DXE Heap). None of the
+  old pairs `(0x40000000, 0x201000)`, `(0x40400000, 0x200000)` or `(0x40600000, 0x40000)`
+  is present. This confirms that the regenerated `MemoryMapLib.c` was compiled into this FD.
+- The generated `MemoryMapLib.c` has 103 entries (48 live reserved, 34 free spans, 14 MMIO and
+  the handoff ranges); its 89 `AddMem` ranges are sorted, non-overlapping and 4 KiB aligned
+  (host generator check). This is a host model only, not a device memory-map reading.
 
 ### payload.img
 
 - 201,326,592 B FAT32 (volume label `UNIXNU`), 192 MiB, 393,216 sectors.
 - `/EFI/UniXNU/Payloads/kernel.macho` — 95,158,272 B, SHA-256 equal to the standalone artifact.
 - `/EFI/UniXNU/Payloads/kernel.macho.adt` — 13,544 B, SHA-256
-  `052938968655e49c5cc8ed0d0e0cc011c688a41f9ea0dc9b56fc704937f268c1`.
+  `e64723382369b07f158a9a3a5a02831155963e278d1991d0aa98cf0adefd1090`.
 - `/EFI/UniXNU/Payloads/kernel.macho.trustcache` — 88,308 B, SHA-256
   `dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf`.
 - `/EFI/UniXNU/Payloads/scratch-data.img` — 1,159,296 B, SHA-256
   `71137c933ae5102e6270ee363d48b29f4182135b90fe4bb581d88c617a988950`, matching the
   manifest's preserved installation seed.
-- `/EFI/UniXNU/unixnu.toml` — 379 B: timeout 3, default entry `xnu`, args `-v serial=3`.
+- `/EFI/UniXNU/unixnu.toml` — 379 B, SHA-256
+  `380ac8db7f5093e88b0730abf5db83ed4f177b39d8d1b94c964a0881c44f3190`: timeout 3, default
+  entry `xnu`, args `-v serial=3`.
+- The ADT `random-seed` bytes differ between runs, so `kernel.macho`/`payload.img` hashes
+  differ from run `51465075264` even though sizes and prelink counts are unchanged. The
+  trustcache and scratch-data hashes are unchanged. Use the hashes in this record for this run.
 
 ### Prelink record
 
@@ -64,6 +91,16 @@ embedded payload FAT tree and receipt check.
   `scripts/policies/realme-neo7/prelink-regression.json`; the policy rejects any new gap.
   This is a packaging regression gate, not a runtime qualification.
 
+## Earlier run (superseded)
+
+Run `51465075264` (device `f1a590d`, UEFI `8bf1738d57`) built the first complete package:
+`boot.img` `ca148c9125797c1f6d5dc02da463969f1eb66c71dccfcec3abbfcdb85711571b`,
+`kernel.macho` `c69a1b942e0c8189f3ef096e18053fcc17149a37607078f680398c2f8c66ed06`,
+`payload.img` `2cff31ceaf9babdc5a433c94a04287f3d073c38b606ce3b1224316d4b7d6000b`, FD
+`56c4f5950c5a9b677c586c29ac812d6d1f384ce4c766fd1e0cfc56b1b56b504a`. Its BootShim
+`text_offset` was `0x40400000` (inside the payload), so it is kept only as history and must
+not be used for a device boot. `verify-boot-artifact.py --fd-base 0x40400000` still accepts it.
+
 ## Earlier host checks
 
 - `unixnu defconfig`, `unixnu status --json` and `unixnu tree` resolve the format 2 board,
@@ -71,26 +108,28 @@ embedded payload FAT tree and receipt check.
   `arch.page_size=16384`.
 - `dtc` compiles `dts/realme-neo7.dts`; `scripts/prepare-boot-dtb.py` stages the stock
   vendor DTB at `build/realme-neo7/boot.dtb` (462,416 B, SHA-256 above).
-- The memory-map host regeneration previously produced 103 entries with no overlaps; it is a
-  host model only and has not been checked against a device run.
+- `scripts/verify-boot-artifact.py` now rejects a boot image whose BootShim `text_offset`
+  differs from `--fd-base` (default `0x42000000`); it passed run `51499471332` with the
+  default and run `51465075264` only with `--fd-base 0x40400000`.
 
 ## What these checks prove and do not prove
 
-- They prove that the Ubuntu 24.04 workflow built a self-consistent kernel, payload and boot
-  image; all artifact hashes match the manifest and boot receipt; the boot header and payload
-  FAT tree parse as expected; the kernel was built for 16 KiB CPU pages; and the image fits the
-  declared 64 MiB budget.
+- They prove that the Ubuntu 24.04 workflow built a self-consistent kernel, payload, UEFI FD
+  and boot image; all artifact hashes match the manifest and boot receipt; the boot header,
+  gzip stream, DTB, BootShim header, FD and payload FAT tree parse as expected; the FD
+  carries the regenerated memory-map entries; the kernel was built for 16 KiB CPU pages; and
+  the image fits the declared 64 MiB budget.
 - They do **not** prove that the image boots, that the prelink closure is complete, that the
-  ADT matches this phone's memory map, or that UEFI reaches the screen/serial and hands off to
-  DarwinBoot. `mapping_complete`, `loadable` and `runtime_qualified` are false in the prelink
-  record and `hardware_tested` is false in `boot.json`.
+  ADT matches this phone's live memory map, or that UEFI reaches the screen/serial and hands
+  off to DarwinBoot. `mapping_complete`, `loadable` and `runtime_qualified` are false in the
+  prelink record and `hardware_tested` is false in `boot.json`.
 
 ## Remaining gates
 
-- The source now sets `FD_BASE=0x42000000`, reserves BootShim Source `0x40000000+0x1EE5000`
-  and moves UEFI Stack/DXE Heap to `0x42200000`/`0x42280000` for the embedded-payload image
-  (`0x1EE4150` bytes at `0x40000000..0x41EE4150`). This layout is not rebuilt or
-  device-validated, and the live firmware memory map and load window still need confirmation.
+- The rebuilt image's `FD_BASE=0x42000000`/`text_offset`, `image_size=0x1EE4150`, BootShim
+  Source reservation `0x40000000+0x1EE5000`, UEFI Stack `0x42200000+0x40000` and DXE Heap
+  `0x42280000+0x1000000` are host-verified inside the FD. The live firmware memory map, the
+  gzip kernel path in the device ABL, and the load window still need the first device run.
 - `payload.adt.owned_memory_size` for this 16 GiB board and the root-match UUID are still
   pending (M3/M4). Do not copy rothko's 8 GiB values.
 - `NativeMtkUfs`, SoftwareAES/RamBlock, display, input and GPU components are not selected yet

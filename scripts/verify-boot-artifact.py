@@ -2,8 +2,9 @@
 """Verify a downloaded linux-images-27 artifact against its own receipts.
 
 Checks the Android boot v4 header, the gzip kernel field, the appended DTB, the
-BootShim + UEFI FD + embedded UNXNFAT1 payload layout, the payload FAT32 tree,
-and every hash in boot.json and package.manifest.json.
+BootShim + UEFI FD + embedded UNXNFAT1 payload layout (including the BootShim
+text_offset that loads the FD), the payload FAT32 tree, and every hash in
+boot.json and package.manifest.json.
 """
 import argparse
 import hashlib
@@ -102,6 +103,8 @@ def main():
     parser.add_argument('artifacts', type=Path, help='directory containing boot/, kernel/, payload/ and package.manifest.json')
     parser.add_argument('--board', type=Path, default=Path(__file__).resolve().parent.parent / 'board.toml')
     parser.add_argument('--fd-size', type=lambda value: int(value, 0), default=0x200000)
+    parser.add_argument('--fd-base', type=lambda value: int(value, 0), default=0x42000000,
+                        help='expected BootShim text_offset / UEFI FD load address')
     args = parser.parse_args()
     root = args.artifacts
     board = tomllib.loads(args.board.read_text())
@@ -133,6 +136,7 @@ def main():
     assert tree[:4] == b'\xd0\x0d\xfe\xed' and struct.unpack_from('>I', tree, 4)[0] == len(tree), 'bad appended DTB'
     assert sha256(tree) == boot['dtb_sha256'], 'boot.json dtb_sha256 mismatch'
     assert struct.unpack_from('<Q', combined, 0x10)[0] == len(combined), 'ARM64 image_size not updated for embedded payload'
+    assert struct.unpack_from('<Q', combined, 0x08)[0] == args.fd_base, 'ARM64 text_offset does not equal FD_BASE'
     assert combined[56:60] == b'ARM\x64', 'BootShim ARM64 header missing'
 
     shim_bytes = boot['shim_bytes']
@@ -177,6 +181,8 @@ def main():
     print('boot.img:', len(data), 'bytes,', sha256(data))
     print('  v4 header', header_size, 'bytes; kernel field', kernel_size, 'bytes; ramdisk slot', ramdisk_size, 'bytes')
     print('  combined', len(combined), '= shim', shim_bytes, '+ FD', len(fd), '+ encoded payload', len(encoded_payload))
+    print('  BootShim text_offset', hex(args.fd_base), '; payload', hex(0x40000000 + shim_bytes + len(fd)),
+          '..', hex(0x40000000 + len(combined)))
     print('  DTB', len(tree), 'bytes,', sha256(tree))
     print('payload.img:', payload_size, 'bytes,', sha256(fat))
     print('kernel.macho:', kernel_path.stat().st_size, 'bytes,', sha256(kernel_path.read_bytes()))

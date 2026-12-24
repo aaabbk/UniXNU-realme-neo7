@@ -4,12 +4,17 @@ Device repository for the realme Neo7 (RMX5060 / RE6022L1, MediaTek MT6989 / Dim
 It follows UniXNU's [Port a device](https://unixnu.com/porting/) and
 [device repository](https://unixnu.com/porting/device-repository) format 2.
 
-**State (2026-12-23):** Ubuntu 24.04 CI run `51465075264` (`package-linux`, device `f1a590d`,
-UEFI `8bf1738d`) completed the first full UniXNU package: a 16 KiB XNU kernel, a 192 MiB payload
-and an Android boot v4 `boot.img` (30,863,360 B). The artifacts and hashes were downloaded and
-checked on the host. The prelink is not mapping-complete (479 unresolved sites, 2337 stubbed
-sites), `hardware_tested=false`, and no device run has happened; the first `fastboot boot` is the
-owner's decision.
+**State (2026-12-24):** Ubuntu 24.04 CI run `51499471332` (`package-linux`, device `f526058`,
+UEFI `4830e304cd`) rebuilt the full UniXNU package after moving `FD_BASE` past the embedded
+payload: a 16 KiB XNU kernel, a 192 MiB payload, a 2 MiB UEFI FD and an Android boot v4
+`boot.img` (30,863,360 B, sha256 `b93a5799...`). The BootShim header has
+`text_offset=0x42000000` and `image_size=0x1EE4150`; the embedded FD (sha256 `1a02716e...`)
+contains the BootShim Source reservation `0x40000000+0x1EE5000`, UEFI FD `0x42000000+0x200000`,
+UEFI Stack `0x42200000+0x40000` and DXE Heap `0x42280000+0x1000000`. The artifacts and hashes
+were downloaded and checked on the host. The prelink is not mapping-complete (479 unresolved
+sites, 2337 stubbed sites), `hardware_tested=false`, and no device run has happened; the first
+`fastboot boot` is the owner's decision. Run `51465075264` is history only (old
+`FD_BASE=0x40400000` image, not for device use).
 
 The previous route, `YukinoXNU` (LK) → XNU, stays untouched as the v234 rollback and hardware
 reference. Its 279-site prelink fixture and `collection.img` are not imported.
@@ -31,7 +36,8 @@ reference. Its 279-site prelink fixture and `collection.img` are not imported.
   targets over 479 sites; 1913 stubbed targets over 2337 sites).
 - `scripts/prepare-boot-dtb.py` — `[firmware] preflight` script that stages the boot DTB.
 - `scripts/verify-boot-artifact.py` — host verifier for a downloaded `linux-images-27` artifact
-  (boot header, gzip/DTB, embedded payload, FAT tree and receipt hashes).
+  (boot header, gzip/DTB, BootShim `text_offset`/`image_size`, embedded payload, FAT tree and
+  receipt hashes; `--fd-base` defaults to `0x42000000`).
 - `.github/workflows/` — `porting-record.yml`, `package-linux.yml` (Ubuntu full package),
   `package.yml` (macOS) and `uefi-fd.yml`.
 - `proprietary-files.txt`, `local.toml.example`, `.gitignore` — proprietary inputs and local overrides
@@ -68,11 +74,12 @@ roots and the ADT identity. The final iPhone iOS 27 profile/root is a later deci
 1. **16 KiB** — the arm64e profile still says `page_size = 4096`; the board override and
    `CONFIG_XNU_ARM64_16K_PAGES=y` produced a kernel whose `kernel.json` reports `page_size = 16384`
    (host-verified, plan D2).
-2. **UEFI build** — `../uefi-realme-neo7` built a 2 MiB FD in run `51465075264` (sha256
-   `56c4f595...`), but it has not been run. That image has a `0x1EE4150`-byte shim+FD+payload
-   at `0x40000000..0x41EE4150`; the UEFI source now moves `FD_BASE` to `0x42000000`, reserves
-   BootShim Source `0x40000000+0x1EE5000`, and moves UEFI Stack/DXE Heap to
-   `0x42200000`/`0x42280000`. That layout has not been rebuilt yet.
+2. **UEFI build** — `../uefi-realme-neo7` @ `4830e304cd` rebuilt the 2 MiB FD in run
+   `51499471332` (sha256 `1a02716e...`), but it has not been run. The image has a
+   `0x1EE4150`-byte shim+FD+payload at `0x40000000..0x41EE4150`, with BootShim
+   `text_offset=0x42000000`, BootShim Source Reserved `0x40000000+0x1EE5000`, UEFI FD
+   `0x42000000+0x200000`, UEFI Stack `0x42200000+0x40000` and DXE Heap
+   `0x42280000+0x1000000`. Host-verified; not device-validated.
 3. **Payload storage/root** — `owned_memory_size` for 16 GiB, the root-match UUID and the final
    iOS 27 root are pending (M3/M4). Do not copy rothko's 8 GiB values.
 4. **Device run** — none. The image is host-verified packaging only; the prelink has 479

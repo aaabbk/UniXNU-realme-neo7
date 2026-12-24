@@ -76,7 +76,7 @@ lba_bytes = 4096
 
 [firmware]
 # Board UEFI fork: /root/XNU/uefi-realme-neo7 (RealmeNeo7Pkg, derived from the MT6989
-# rothko platform). Built with CLANGPDB by "unixnu build firmware"; no build or run yet.
+# rothko platform). Built with CLANGPDB by CI run 51499471332; not run on hardware yet.
 config = "realme-neo7"
 dsc = "Platforms/Realme/RealmeNeo7Pkg/RealmeNeo7.dsc"
 fd = "Build/RealmeNeo7Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
