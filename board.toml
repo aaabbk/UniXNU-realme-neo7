@@ -130,6 +130,8 @@ size_mib = 192
 loader = "firmware"
 title = "realme-neo7 UniXNU"
 timeout = 3
+# Chinese is this device repository's default boot-menu language.
+boot_menu_language = "zh-CN"
 kernel_args = ["-v", "serial=3"]
 
 [payload.runtime]

@@ -1,0 +1,682 @@
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Config.c b/package/UniXNUPkg/Library/UniXNULib/Config.c
+index 59db487..fa03b95 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Config.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Config.c
+@@ -1379,6 +1379,7 @@ ApplyRoot (
+   CONST CHAR8  *Console;
+   CONST CHAR8  *Layout;
+   CONST CHAR8  *Theme;
++  CONST CHAR8  *Language;
+   UINTN        Index;
+ 
+   if (TomlGetInteger (Root, "version", 0) != UNIXNU_SCHEMA_VERSION) {
+@@ -1429,6 +1430,14 @@ ApplyRoot (
+     ConfigError (Config, "[ui] theme '%a' is not default or oc-like", Theme);
+   }
+ 
++  Language = TomlGetString (Ui, "language", "en");
++  if ((AsciiStriCmp (Language, "zh-CN") == 0) || (AsciiStriCmp (Language, "zh") == 0)) {
++    Config->Chinese = TRUE;
++  } else if (AsciiStriCmp (Language, "en") != 0) {
++    Config->Chinese = FALSE;
++    ConfigError (Config, "[ui] language '%a' is not en or zh-CN", Language);
++  }
++
+   List = TomlGet (Root, "driver");
+   for (Item = (List != NULL) ? List->Child : NULL; Item != NULL; Item = Item->Next) {
+     AddDriver (Config, Item, Config->Volume, UNIXNU_CONFIG_DIR, "config", "path");
+@@ -1574,7 +1583,11 @@ UniXNUConfigLoad (
+   }
+ 
+   if (Loaded) {
+-    UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
++    if (Config->Chinese) {
++      UnicodeSPrint (Label, sizeof (Label), L"\u914d\u7f6e: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
++    } else {
++      UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
++    }
+   } else {
+     //
+     // Built-in fallback. A parse error of a real file is kept in Error so the
+@@ -1603,7 +1616,7 @@ UniXNUConfigLoad (
+     }
+ 
+     Config->DefaultIndex = 0;
+-    UnicodeSPrint (Label, sizeof (Label), L"built-in configuration");
++    UnicodeSPrint (Label, sizeof (Label), Config->Chinese ? L"\u5185\u7f6e\u914d\u7f6e" : L"built-in configuration");
+     UniXNULog ("config: none found, using built-in configuration");
+   }
+ 
+diff --git a/package/UniXNUPkg/Library/UniXNULib/FontZh.c b/package/UniXNUPkg/Library/UniXNULib/FontZh.c
+new file mode 100644
+index 0000000..7b0adc8
+--- /dev/null
++++ b/package/UniXNUPkg/Library/UniXNULib/FontZh.c
+@@ -0,0 +1,89 @@
++/** @file
++  16x16 CJK bitmap glyphs for the default UniXNU menu.
++
++  The glyphs are a 60-character subset rendered from Droid Sans Fallback
++  (Copyright 2008 The Android Open Source Project, Apache License 2.0) at
++  16 px and thresholded to one bit. Only the characters named in the Chinese
++  menu strings are included.
++
++  Copyright (c) 2026, UniXNU contributors. All rights reserved.
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include "Internal.h"
++
++CONST UINT16  gCjkCodepoints[] = {
++  0x4E0A, 0x4E0B, 0x4ED6, 0x4EF6, 0x5012, 0x505C, 0x5165, 0x5173,
++  0x5176, 0x5177, 0x5185, 0x529F, 0x52A8, 0x53D6, 0x540E, 0x542F,
++  0x56DE, 0x5907, 0x5931, 0x5957, 0x5B89, 0x5DE5, 0x5DF2, 0x5E76,
++  0x6210, 0x62E9, 0x65E0, 0x65F6, 0x672C, 0x673A, 0x675F, 0x6B62,
++  0x6D88, 0x6E90, 0x7248, 0x7535, 0x76F4, 0x786E, 0x79D2, 0x7ED3,
++  0x7F6E, 0x88C5, 0x8BA1, 0x8BA4, 0x8BBE, 0x8BEF, 0x8D25, 0x8F66,
++  0x8F93, 0x8FD4, 0x9009, 0x914D, 0x91CD, 0x91CF, 0x9519, 0x952E,
++  0x97F3, 0x9879, 0x9A71, 0x9ED8,
++};
++
++CONST UINT16  gCjkGlyphs[][UNIXNU_CJK_HEIGHT] = {
++  { /* U+4E0A */ 0x0000, 0x0100, 0x0100, 0x0100, 0x0100, 0x0100, 0x01FC, 0x0100, 0x0100, 0x0100, 0x0100, 0x0100, 0x0100, 0x3FFC, 0x7FFE, 0x0000 },
++  { /* U+4E0B */ 0x0000, 0x7FFE, 0x0100, 0x0100, 0x0100, 0x0100, 0x01C0, 0x0160, 0x0130, 0x0118, 0x0100, 0x0100, 0x0100, 0x0100, 0x0000, 0x0000 },
++  { /* U+4ED6 */ 0x0840, 0x1840, 0x1240, 0x3244, 0x327C, 0x77E4, 0x7644, 0x3244, 0x3244, 0x325C, 0x3240, 0x3202, 0x3206, 0x33FC, 0x0000, 0x0000 },
++  { /* U+4EF6 */ 0x0820, 0x1920, 0x1320, 0x33FE, 0x3620, 0x7420, 0x7420, 0x3020, 0x37FE, 0x3020, 0x3020, 0x3020, 0x3020, 0x3020, 0x0000, 0x0000 },
++  { /* U+5012 */ 0x1002, 0x17C6, 0x321E, 0x229E, 0x265E, 0x67DE, 0x645E, 0x211E, 0x211E, 0x27DE, 0x2116, 0x2106, 0x27C6, 0x2C0E, 0x0000, 0x0000 },
++  { /* U+505C */ 0x0000, 0x1040, 0x17FC, 0x3000, 0x23FC, 0x2204, 0x63FC, 0x6000, 0x2FFE, 0x2C02, 0x27FE, 0x2060, 0x2040, 0x2040, 0x21C0, 0x0000 },
++  { /* U+5165 */ 0x0200, 0x0300, 0x0180, 0x0180, 0x0180, 0x01C0, 0x0340, 0x0260, 0x0620, 0x0C30, 0x0C10, 0x1818, 0x300C, 0x6006, 0x0000, 0x0000 },
++  { /* U+5173 */ 0x0810, 0x0C30, 0x0420, 0x3FFC, 0x0180, 0x0100, 0x0100, 0x3FFC, 0x03C0, 0x01C0, 0x0360, 0x0630, 0x1C1C, 0x700E, 0x0000, 0x0000 },
++  { /* U+5176 */ 0x0810, 0x0818, 0x3FFC, 0x0818, 0x0810, 0x0FF0, 0x0810, 0x0FF0, 0x0810, 0x0818, 0x7FFE, 0x0000, 0x1C38, 0x700E, 0x0000, 0x0000 },
++  { /* U+5177 */ 0x0FF0, 0x1FF8, 0x1008, 0x1FF8, 0x1008, 0x1FF8, 0x1FF8, 0x1008, 0x1FF8, 0x1008, 0x7FFE, 0x0460, 0x0C78, 0x780C, 0x0000, 0x0000 },
++  { /* U+5185 */ 0x0180, 0x0180, 0x0180, 0x3FFC, 0x2104, 0x2104, 0x2184, 0x2344, 0x2624, 0x2C34, 0x2814, 0x2004, 0x2004, 0x203C, 0x0000, 0x0000 },
++  { /* U+529F */ 0x0060, 0x7C60, 0x7C60, 0x11FE, 0x1062, 0x1042, 0x1042, 0x1046, 0x1046, 0x10C6, 0x1E86, 0x7986, 0x0304, 0x023C, 0x0000, 0x0000 },
++  { /* U+52A8 */ 0x0020, 0x3E20, 0x0020, 0x00FE, 0x0022, 0x7E22, 0x1022, 0x1022, 0x3662, 0x2246, 0x6246, 0x7FC6, 0x0084, 0x011C, 0x0000, 0x0000 },
++  { /* U+53D6 */ 0x0000, 0x7FFE, 0x2244, 0x2244, 0x3E64, 0x2224, 0x222C, 0x3E28, 0x2218, 0x2218, 0x3F18, 0x7E3C, 0x0266, 0x02C2, 0x0000, 0x0000 },
++  { /* U+540E */ 0x0018, 0x1FF8, 0x3000, 0x3000, 0x3FFE, 0x3000, 0x3000, 0x3000, 0x37FC, 0x340C, 0x240C, 0x240C, 0x67FC, 0x440C, 0x0000, 0x0000 },
++  { /* U+542F */ 0x0080, 0x0080, 0x1FFC, 0x1004, 0x1004, 0x1FFC, 0x1FFC, 0x1000, 0x17FC, 0x17FC, 0x3404, 0x2404, 0x67FC, 0x4604, 0x0000, 0x0000 },
++  { /* U+56DE */ 0x0000, 0x3FFC, 0x2004, 0x2004, 0x27E4, 0x2424, 0x2424, 0x2424, 0x2424, 0x27E4, 0x2004, 0x2004, 0x3FFC, 0x2004, 0x0000, 0x0000 },
++  { /* U+5907 */ 0x0000, 0x0400, 0x0FF0, 0x1FF8, 0x3C30, 0x0760, 0x03C0, 0x7E7C, 0x6004, 0x1FF8, 0x1188, 0x1188, 0x1FF8, 0x1188, 0x1FF8, 0x0008 },
++  { /* U+5931 */ 0x0080, 0x0880, 0x1880, 0x1FFC, 0x3080, 0x2080, 0x0080, 0x3FFE, 0x03C0, 0x03C0, 0x0660, 0x0C30, 0x181C, 0x7006, 0x0000, 0x0000 },
++  { /* U+5957 */ 0x0100, 0x7FFE, 0x0660, 0x0C38, 0x7FFE, 0x4800, 0x0FF0, 0x0800, 0x0FF0, 0x0800, 0x7FFE, 0x0C10, 0x1818, 0x3FFC, 0x0000, 0x0000 },
++  { /* U+5B89 */ 0x0000, 0x0100, 0x3FFC, 0x7FFE, 0x4002, 0x0200, 0x0600, 0x7FFE, 0x0C30, 0x0820, 0x1C60, 0x07C0, 0x01E0, 0x0738, 0x3C0C, 0x0000 },
++  { /* U+5DE5 */ 0x0000, 0x0000, 0x3FFC, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x7FFE, 0x0000 },
++  { /* U+5DF2 */ 0x0000, 0x0000, 0x7FF8, 0x0008, 0x0008, 0x3008, 0x3008, 0x3FF8, 0x3008, 0x3000, 0x3000, 0x3002, 0x3006, 0x3004, 0x1FFC, 0x0000 },
++  { /* U+5E76 */ 0x0000, 0x0810, 0x0C30, 0x0420, 0x3FFC, 0x0420, 0x0420, 0x0420, 0x0430, 0x7FFE, 0x0420, 0x0C20, 0x0820, 0x1820, 0x7020, 0x0000 },
++  { /* U+6210 */ 0x0050, 0x0048, 0x3FFC, 0x3FFC, 0x2040, 0x2044, 0x3E4C, 0x2268, 0x2228, 0x2238, 0x2230, 0x6230, 0x4E7A, 0x40CE, 0x0000, 0x0000 },
++  { /* U+62E9 */ 0x1000, 0x13FC, 0x1188, 0x7CD0, 0x1070, 0x11FC, 0x1306, 0x1C60, 0x73FC, 0x5060, 0x1060, 0x13FE, 0x1060, 0x7060, 0x0000, 0x0000 },
++  { /* U+65E0 */ 0x0000, 0x3FFC, 0x0100, 0x0100, 0x0100, 0x3FFC, 0x7FFE, 0x03C0, 0x02C0, 0x06C0, 0x0CC0, 0x18C2, 0x30C6, 0x607E, 0x0000, 0x0000 },
++  { /* U+65F6 */ 0x0008, 0x7C08, 0x6408, 0x45FE, 0x45FE, 0x6408, 0x7C88, 0x44C8, 0x4448, 0x4448, 0x7C08, 0x6408, 0x4008, 0x0038, 0x0000, 0x0000 },
++  { /* U+672C */ 0x0180, 0x0180, 0x0180, 0x7FFE, 0x03C0, 0x03C0, 0x05A0, 0x0DB0, 0x1998, 0x318C, 0x6FF6, 0x4182, 0x0180, 0x0180, 0x0000, 0x0000 },
++  { /* U+673A */ 0x1800, 0x18F8, 0x1888, 0x7E88, 0x1888, 0x1888, 0x3C88, 0x3F88, 0x3988, 0x5988, 0x5908, 0x1B0A, 0x1A0A, 0x1E0E, 0x0000, 0x0000 },
++  { /* U+675F */ 0x0180, 0x3FFC, 0x7FFE, 0x0180, 0x3FFC, 0x318C, 0x318C, 0x318C, 0x3FFC, 0x03C0, 0x05A0, 0x1998, 0x718E, 0x4182, 0x0000, 0x0000 },
++  { /* U+6B62 */ 0x0000, 0x0080, 0x00C0, 0x00C0, 0x18C0, 0x18C0, 0x18FE, 0x18C0, 0x18C0, 0x18C0, 0x18C0, 0x18C0, 0x18C0, 0x18C0, 0x7FFE, 0x0000 },
++  { /* U+6D88 */ 0x2064, 0x3364, 0x1168, 0x0060, 0x43FC, 0x3204, 0x0204, 0x03FC, 0x1204, 0x1204, 0x33FC, 0x2204, 0x6204, 0x421C, 0x0000, 0x0000 },
++  { /* U+6E90 */ 0x07FE, 0x27FE, 0x1420, 0x05FC, 0x4584, 0x65FC, 0x05FC, 0x0584, 0x05FC, 0x3430, 0x2CBC, 0x29B6, 0x6B22, 0x5860, 0x0000, 0x0000 },
++  { /* U+7248 */ 0x240C, 0x24F8, 0x2480, 0x2480, 0x3E80, 0x20FC, 0x20E4, 0x20A4, 0x3DAC, 0x2598, 0x2518, 0x2518, 0x676C, 0x4446, 0x0000, 0x0000 },
++  { /* U+7535 */ 0x0100, 0x0100, 0x3FF8, 0x2308, 0x2108, 0x2308, 0x3FF8, 0x2108, 0x2108, 0x3FF8, 0x2300, 0x0102, 0x0102, 0x01FE, 0x0000, 0x0000 },
++  { /* U+76F4 */ 0x0000, 0x0080, 0x3FFC, 0x3FFC, 0x0100, 0x1FF8, 0x1818, 0x1FF8, 0x1818, 0x1FF8, 0x1FF8, 0x1818, 0x1FF8, 0x1818, 0x7FFE, 0x0000 },
++  { /* U+786E */ 0x0040, 0x7EF8, 0x1098, 0x1198, 0x33FE, 0x2132, 0x3DB6, 0x75FE, 0x7532, 0x35FE, 0x35FE, 0x3D32, 0x3F32, 0x223E, 0x0000, 0x0000 },
++  { /* U+79D2 */ 0x0420, 0x7820, 0x10AC, 0x11A4, 0x7F26, 0x1922, 0x1B22, 0x3C24, 0x342C, 0x7028, 0x5018, 0x1030, 0x10C0, 0x1380, 0x0000, 0x0000 },
++  { /* U+7ED3 */ 0x1030, 0x1030, 0x31FE, 0x2430, 0x6C30, 0x78FC, 0x10FC, 0x3000, 0x7CFC, 0x7084, 0x0084, 0x3C84, 0x70FC, 0x0084, 0x0000, 0x0000 },
++  { /* U+7F6E */ 0x3FF8, 0x366C, 0x366C, 0x1FF8, 0x3FFC, 0x3FFC, 0x1FF8, 0x1808, 0x1FF8, 0x1808, 0x1FF8, 0x1FF8, 0x1008, 0x7FFE, 0x0000, 0x0000 },
++  { /* U+88C5 */ 0x0410, 0x3430, 0x15FE, 0x0410, 0x3C30, 0x24FC, 0x0000, 0x0100, 0x7FFE, 0x0640, 0x1C78, 0x7830, 0x089C, 0x0F06, 0x0000, 0x0000 },
++  { /* U+8BA1 */ 0x0020, 0x1020, 0x1820, 0x0020, 0x0020, 0x77FE, 0x1060, 0x1020, 0x1020, 0x1020, 0x1020, 0x1C20, 0x1820, 0x0020, 0x0000, 0x0000 },
++  { /* U+8BA4 */ 0x0020, 0x1020, 0x1820, 0x0020, 0x0060, 0x7060, 0x1060, 0x1060, 0x1070, 0x10D0, 0x10D8, 0x1D88, 0x1B04, 0x0206, 0x0000, 0x0000 },
++  { /* U+8BBE */ 0x0000, 0x10F8, 0x1888, 0x0088, 0x0188, 0x730E, 0x1000, 0x11FC, 0x108C, 0x10C8, 0x1070, 0x1C70, 0x19F8, 0x038E, 0x0000, 0x0000 },
++  { /* U+8BEF */ 0x2000, 0x13FC, 0x1B04, 0x0304, 0x03FC, 0x7000, 0x13FC, 0x1060, 0x1040, 0x17FE, 0x10E0, 0x18B0, 0x1B9C, 0x0606, 0x0000, 0x0000 },
++  { /* U+8D25 */ 0x0020, 0x3E20, 0x2260, 0x2A7E, 0x2A44, 0x2AC4, 0x2ACC, 0x2AEC, 0x2A28, 0x2A38, 0x3818, 0x1438, 0x226C, 0x60C6, 0x0000, 0x0000 },
++  { /* U+8F66 */ 0x0300, 0x0200, 0x7FFE, 0x0400, 0x0C80, 0x0880, 0x1880, 0x1FFC, 0x0080, 0x0080, 0x7FFE, 0x0080, 0x0080, 0x0080, 0x0080, 0x0000 },
++  { /* U+8F93 */ 0x1020, 0x1070, 0x7C98, 0x318E, 0x22FA, 0x7000, 0x5BC4, 0x7E54, 0x13D4, 0x1B54, 0x7BD4, 0x5354, 0x1244, 0x12CC, 0x0000, 0x0000 },
++  { /* U+8FD4 */ 0x000C, 0x63F8, 0x3300, 0x0200, 0x03FC, 0x030C, 0x7388, 0x12D8, 0x1230, 0x1678, 0x15CC, 0x1100, 0x3C00, 0x47FE, 0x0000, 0x0000 },
++  { /* U+9009 */ 0x0040, 0x6360, 0x33FC, 0x0660, 0x0460, 0x07FC, 0x77FC, 0x10A0, 0x11A0, 0x1322, 0x1636, 0x141C, 0x3C00, 0x47FE, 0x0000, 0x0000 },
++  { /* U+914D */ 0x7E00, 0x7FFC, 0x1404, 0x7E04, 0x5E04, 0x5604, 0x56FC, 0x7684, 0x6680, 0x6280, 0x7E82, 0x4282, 0x7EC6, 0x62FC, 0x0000, 0x0000 },
++  { /* U+91CD */ 0x0000, 0x0038, 0x3FF0, 0x0180, 0x7FFE, 0x0180, 0x3FFC, 0x218C, 0x3FFC, 0x218C, 0x3FFC, 0x0180, 0x3FFC, 0x0180, 0x7FFE, 0x0000 },
++  { /* U+91CF */ 0x1FF8, 0x1008, 0x1FF8, 0x1008, 0x1FF8, 0x7FFE, 0x0000, 0x1FF8, 0x1FF8, 0x1188, 0x1FF8, 0x1FF8, 0x0180, 0x7FFE, 0x0000, 0x0000 },
++  { /* U+9519 */ 0x1048, 0x3048, 0x3FFE, 0x604C, 0x4048, 0x1DFE, 0x0800, 0x08FC, 0x7EC6, 0x1886, 0x08FE, 0x0886, 0x0EFE, 0x08C6, 0x0000, 0x0000 },
++  { /* U+952E */ 0x2010, 0x23BC, 0x3994, 0x417E, 0x431E, 0x3B9C, 0x11BC, 0x1090, 0x7BFC, 0x1310, 0x137E, 0x1110, 0x1B90, 0x167E, 0x0000, 0x0000 },
++  { /* U+97F3 */ 0x0000, 0x0100, 0x3FFC, 0x0830, 0x0C30, 0x0C20, 0x7FFE, 0x0000, 0x1FF8, 0x1008, 0x1008, 0x1FF8, 0x1008, 0x1FF8, 0x1FF8, 0x0000 },
++  { /* U+9879 */ 0x0000, 0x7BFE, 0x7820, 0x11FC, 0x1104, 0x1124, 0x1124, 0x1124, 0x1124, 0x1124, 0x1D64, 0x7058, 0x018C, 0x0306, 0x0000, 0x0000 },
++  { /* U+9A71 */ 0x0000, 0x7DFE, 0x0580, 0x2584, 0x25A4, 0x25BC, 0x2598, 0x3F98, 0x079C, 0x07B4, 0x37E2, 0x6780, 0x0580, 0x1CFE, 0x0000, 0x0000 },
++  { /* U+9ED8 */ 0x3F10, 0x7F14, 0x6B16, 0x5F10, 0x4D7E, 0x7F7C, 0x0818, 0x7F18, 0x0818, 0x1F38, 0x702C, 0x0524, 0x5EE6, 0x4AC2, 0x0000, 0x0000 },
++};
++
++CONST UINTN  gCjkGlyphCount = ARRAY_SIZE (gCjkCodepoints);
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+index e3a1220..8570fc1 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
++++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+@@ -277,6 +277,7 @@ typedef struct {
+   UNIXNU_LAYOUT      Layout;
+   UINTN          PortraitBelow;    ///< Auto threshold, width/height in thousandths.
+   UNIXNU_THEME       Theme;
++  BOOLEAN            Chinese;        ///< [ui] language = zh-CN.
+   //
+   // Injection, after kits are merged in.
+   //
+@@ -502,6 +503,12 @@ UniXNUBootEntry (
+ 
+ extern CONST UINT8  gCaFontGlyphs[95][UNIXNU_GLYPH_HEIGHT];
+ 
++#define UNIXNU_CJK_WIDTH   16
++#define UNIXNU_CJK_HEIGHT  16
++extern CONST UINT16  gCjkCodepoints[];
++extern CONST UINT16  gCjkGlyphs[][UNIXNU_CJK_HEIGHT];
++extern CONST UINTN   gCjkGlyphCount;
++
+ #define UNIXNU_OC_GLYPH_WIDTH        6
+ #define UNIXNU_OC_GLYPH_HEIGHT       7
+ #define UNIXNU_OC_MENU_GLYPH_HEIGHT  10
+@@ -528,6 +535,7 @@ typedef struct {
+   UINTN                           Scale;
+   BOOLEAN                         Portrait;         ///< Column layout for a tall panel.
+   UNIXNU_THEME                    Theme;
++  BOOLEAN                         Chinese;
+   UINTN                           Margin;           ///< Portrait side margin.
+   UINTN                           CardTop;          ///< Top of the TUI card surface (oc-like).
+   UINTN                           CardHeight;       ///< Portrait entry card height / TUI card height.
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Main.c b/package/UniXNUPkg/Library/UniXNULib/Main.c
+index c54a57a..57ad3d0 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Main.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Main.c
+@@ -111,7 +111,8 @@ UniXNURun (
+   UnicodeSPrint (
+     Ui.Info,
+     sizeof (Ui.Info),
+-    L"drivers %u loaded / %u failed    kits %u    acpi %u",
++    Config.Chinese ? L"\u9a71\u52a8 %u \u6210\u529f / %u \u5931\u8d25    \u5957\u4ef6 %u    ACPI %u"
++                   : L"drivers %u loaded / %u failed    kits %u    acpi %u",
+     (UINT32)Stats.DriversLoaded,
+     (UINT32)Stats.DriversFailed,
+     (UINT32)Config.KitsLoaded,
+@@ -128,7 +129,7 @@ UniXNURun (
+ 
+       if (!UniXNUMenuConfirm (&Ui, Entry, &Choice)) {
+         UniXNULog ("menu: entry %u not confirmed", (UINT32)Index);
+-        UnicodeSPrint (Ui.Notice, sizeof (Ui.Notice), L"'%s' cancelled", Entry->Title);
++        UnicodeSPrint (Ui.Notice, sizeof (Ui.Notice), Config.Chinese ? L"%s \u5df2\u53d6\u6d88" : L"'%s' cancelled", Entry->Title);
+         Countdown = FALSE;
+         continue;
+       }
+@@ -163,7 +164,7 @@ UniXNURun (
+     // The payload returned or failed: back to the menu, without the
+     // countdown so a broken default cannot loop on a machine with input.
+     //
+-    UnicodeSPrint (Ui.Notice, sizeof (Ui.Notice), L"'%s' returned: %r", Entry->Title, Status);
++    UnicodeSPrint (Ui.Notice, sizeof (Ui.Notice), Config.Chinese ? L"%s \u8fd4\u56de: %r" : L"'%s' returned: %r", Entry->Title, Status);
+     UniXNULog ("menu: entry %u returned %r", (UINT32)Index, Status);
+     gBS->SetWatchdogTimer (0, 0, 0, NULL);
+     Countdown = FALSE;
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Menu.c b/package/UniXNUPkg/Library/UniXNULib/Menu.c
+index e3e4619..c58d5c3 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Menu.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Menu.c
+@@ -72,12 +72,12 @@ DrawCountdown (
+     UnicodeSPrint (
+       Line,
+       sizeof (Line),
+-      L"Booting %s in %u s",
++      Config->Chinese ? L"%s %u \u79d2\u540e\u542f\u52a8" : L"Booting %s in %u s",
+       Config->Entries[Config->DefaultIndex].Title,
+       (UINT32)((RemainingMs + 999) / 1000)
+       );
+   } else {
+-    UnicodeSPrint (Line, sizeof (Line), L"Select an entry");
++    UnicodeSPrint (Line, sizeof (Line), Config->Chinese ? L"\u9009\u62e9\u542f\u52a8\u9879" : L"Select an entry");
+   }
+ 
+   UniXNUUiDrawStatus (Ui, 0, Line);
+@@ -132,8 +132,13 @@ UniXNUMenuRun (
+   UniXNUUiDrawStatus (
+     Ui,
+     1,
+-    HasInput ? L"Up/Down: select    Enter: boot    1-9: boot entry    Esc: stop timer"
+-             : L"No input device: the default entry boots when the timer ends"
++    HasInput
++      ? (Config->Chinese
++         ? L"\u4e0a\u4e0b\u9009\u62e9  \u56de\u8f66\u542f\u52a8  1-9\u76f4\u9009  Esc\u505c\u6b62"
++         : L"Up/Down: select    Enter: boot    1-9: boot entry    Esc: stop timer")
++      : (Config->Chinese
++         ? L"\u65e0\u8f93\u5165\u8bbe\u5907 \u5012\u8ba1\u65f6\u7ed3\u675f\u540e\u542f\u52a8\u9ed8\u8ba4\u9879"
++         : L"No input device: the default entry boots when the timer ends")
+     );
+   if (Ui->Notice[0] != L'\0') {
+     UniXNUUiDrawStatus (Ui, 2, Ui->Notice);
+@@ -344,7 +349,7 @@ UniXNUMenuRunTools (
+   // highlight starts on Back and any Up/Down/Enter press takes over cleanly.
+   //
+   Entries[0].Id     = "back";
+-  Entries[0].Title  = L"Back";
++  Entries[0].Title  = (Config->Chinese ? L"\u8fd4\u56de" : L"Back");
+   Entries[0].Type   = UniXNUEntryAction;
+   Entries[0].Action = UniXNUActionNone;
+   for (Index = 0; Index < PluginCount; Index++) {
+@@ -428,7 +433,13 @@ UniXNUMenuConfirm (
+ 
+   UnicodeSPrint (Line, sizeof (Line), L"%s", Entry->Confirm);
+   UniXNUUiDrawStatus (Ui, 0, Line);
+-  UniXNUUiDrawStatus (Ui, 2, Items > 0 ? L"Volume keys: choose     Power key: confirm" : L"Power key = confirm     any other key = cancel");
++  UniXNUUiDrawStatus (
++    Ui,
++    2,
++    Items > 0
++      ? (Ui->Chinese ? L"\u97f3\u91cf\u952e \u9009\u62e9    \u7535\u6e90\u952e \u786e\u8ba4" : L"Volume keys: choose     Power key: confirm")
++      : (Ui->Chinese ? L"\u7535\u6e90\u952e \u786e\u8ba4    \u5176\u4ed6\u952e \u53d6\u6d88" : L"Power key = confirm     any other key = cancel")
++    );
+ 
+   //
+   // The press that chose the entry, and anything typed since, must not answer the question.
+@@ -439,7 +450,7 @@ UniXNUMenuConfirm (
+ 
+   for ( ; ;) {
+     if (Items > 0) {
+-      UnicodeSPrint (Line, sizeof (Line), L"<  %s  >", (Shown + 1 == Items) ? L"Cancel" : Entry->ConfirmTitles[Shown]);
++      UnicodeSPrint (Line, sizeof (Line), L"<  %s  >", (Shown + 1 == Items) ? (Ui->Chinese ? L"\u53d6\u6d88" : L"Cancel") : Entry->ConfirmTitles[Shown]);
+       UniXNUUiDrawStatus (Ui, 1, Line);
+     } else {
+       UniXNUUiDrawStatus (Ui, 1, L"");
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Ui.c b/package/UniXNUPkg/Library/UniXNULib/Ui.c
+index 30cbb96..f83d3e1 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Ui.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Ui.c
+@@ -49,6 +49,41 @@ FillRect (
+   Ui->Gop->Blt (Ui->Gop, &Color, EfiBltVideoFill, 0, 0, X, Y, W, H, 0);
+ }
+ 
++STATIC
++CONST UINT16 *
++FindCjkGlyph (
++  IN CHAR16  C
++  )
++{
++  UINTN  Index;
++
++  for (Index = 0; Index < gCjkGlyphCount; Index++) {
++    if (gCjkCodepoints[Index] == C) {
++      return gCjkGlyphs[Index];
++    }
++  }
++
++  return NULL;
++}
++
++STATIC
++UINTN
++TextWidth (
++  IN CONST CHAR16  *Text,
++  IN UINTN         Scale
++  )
++{
++  UINTN  Width;
++  UINTN  Index;
++
++  Width = 0;
++  for (Index = 0; Text[Index] != L'\0'; Index++) {
++    Width += ((FindCjkGlyph (Text[Index]) != NULL) ? UNIXNU_CJK_WIDTH : UNIXNU_GLYPH_WIDTH) * Scale;
++  }
++
++  return Width;
++}
++
+ //
+ // Draw Text with its top-left at (X, Y) on a Background box. Returns the
+ // width in pixels. Characters outside printable ASCII render as '?'.
+@@ -66,33 +101,37 @@ DrawText (
+   IN UINTN                          MaxWidth
+   )
+ {
+-  UINTN                          Len;
+-  UINTN                          Cw;
+   UINTN                          Ch;
+   UINTN                          W;
+-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buffer;
++  UINTN                          CurX;
++  UINTN                          Cw;
++  UINTN                          Top;
+   UINTN                          Index;
+   UINTN                          Row;
+   UINTN                          Col;
+   UINTN                          Sy;
+   UINTN                          Sx;
++  UINTN                          Base;
+   CHAR16                         C;
+   CONST UINT8                    *Glyph;
+-  UINTN                          Base;
++  CONST UINT16                   *Cjk;
++  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buffer;
+ 
+-  Len = StrLen (Text);
+-  Cw  = UNIXNU_GLYPH_WIDTH * Scale;
+-  Ch  = UNIXNU_GLYPH_HEIGHT * Scale;
+-  if ((MaxWidth > 0) && (Len * Cw > MaxWidth)) {
+-    Len = MaxWidth / Cw;
++  Ch = UNIXNU_GLYPH_HEIGHT * Scale;
++  if ((Text == NULL) || (Text[0] == L'\0') || (X >= Ui->Width) || (Y + Ch > Ui->Height) || (Scale == 0)) {
++    return 0;
+   }
+ 
+-  if ((Len == 0) || (X >= Ui->Width) || (Y + Ch > Ui->Height)) {
+-    return 0;
++  W = 0;
++  for (Index = 0; Text[Index] != L'\0'; Index++) {
++    Cw = ((FindCjkGlyph (Text[Index]) != NULL) ? UNIXNU_CJK_WIDTH : UNIXNU_GLYPH_WIDTH) * Scale;
++    if (((MaxWidth > 0) && (W + Cw > MaxWidth)) || (X + W + Cw > Ui->Width)) {
++      break;
++    }
++
++    W += Cw;
+   }
+ 
+-  Len = MIN (Len, (Ui->Width - X) / Cw);
+-  W   = Len * Cw;
+   if (W == 0) {
+     return 0;
+   }
+@@ -106,30 +145,56 @@ DrawText (
+     Buffer[Index] = Background;
+   }
+ 
+-  for (Index = 0; Index < Len; Index++) {
+-    C     = Text[Index];
+-    Glyph = gCaFontGlyphs[((C >= 0x20) && (C <= 0x7E)) ? (C - 0x20) : ('?' - 0x20)];
+-    for (Row = 0; Row < UNIXNU_GLYPH_HEIGHT; Row++) {
+-      for (Col = 0; Col < UNIXNU_GLYPH_WIDTH; Col++) {
+-        if ((Glyph[Row] & (0x80 >> Col)) == 0) {
+-          continue;
++  CurX = 0;
++  for (Index = 0; Text[Index] != L'\0'; Index++) {
++    C  = Text[Index];
++    Cw = ((FindCjkGlyph (C) != NULL) ? UNIXNU_CJK_WIDTH : UNIXNU_GLYPH_WIDTH) * Scale;
++    if (CurX + Cw > W) {
++      break;
++    }
++
++    Cjk = FindCjkGlyph (C);
++    if (Cjk != NULL) {
++      Top = ((UNIXNU_GLYPH_HEIGHT - UNIXNU_CJK_HEIGHT) / 2) * Scale;
++      for (Row = 0; Row < UNIXNU_CJK_HEIGHT; Row++) {
++        for (Col = 0; Col < UNIXNU_CJK_WIDTH; Col++) {
++          if ((Cjk[Row] & (1U << (15 - Col))) == 0) {
++            continue;
++          }
++
++          Base = (Top + Row * Scale) * W + CurX + Col * Scale;
++          for (Sy = 0; Sy < Scale; Sy++) {
++            for (Sx = 0; Sx < Scale; Sx++) {
++              Buffer[Base + Sy * W + Sx] = Foreground;
++            }
++          }
+         }
++      }
++    } else {
++      Glyph = gCaFontGlyphs[((C >= 0x20) && (C <= 0x7E)) ? (C - 0x20) : ('?' - 0x20)];
++      for (Row = 0; Row < UNIXNU_GLYPH_HEIGHT; Row++) {
++        for (Col = 0; Col < UNIXNU_GLYPH_WIDTH; Col++) {
++          if ((Glyph[Row] & (0x80 >> Col)) == 0) {
++            continue;
++          }
+ 
+-        Base = (Row * Scale) * W + Index * Cw + Col * Scale;
+-        for (Sy = 0; Sy < Scale; Sy++) {
+-          for (Sx = 0; Sx < Scale; Sx++) {
+-            Buffer[Base + Sy * W + Sx] = Foreground;
++          Base = Row * Scale * W + CurX + Col * Scale;
++          for (Sy = 0; Sy < Scale; Sy++) {
++            for (Sx = 0; Sx < Scale; Sx++) {
++              Buffer[Base + Sy * W + Sx] = Foreground;
++            }
+           }
+         }
+       }
+     }
++
++    CurX += Cw;
+   }
+ 
+   Ui->Gop->Blt (Ui->Gop, Buffer, EfiBltBufferToVideo, 0, 0, X, Y, W, Ch, 0);
+   FreePool (Buffer);
+   return W;
+ }
+-
+ STATIC
+ VOID
+ DrawCentered (
+@@ -142,8 +207,8 @@ DrawCentered (
+ {
+   UINTN  W;
+ 
+-  W = MIN (StrLen (Text) * UNIXNU_GLYPH_WIDTH * Scale, Ui->Width);
+-  DrawText (Ui, (Ui->Width - W) / 2, Y, Text, Scale, Foreground, mBackground, Ui->Width);
++  W = MIN (TextWidth (Text, Scale), Ui->Width);
++  DrawText (Ui, (Ui->Width - W) / 2, Y, Text, Scale, Foreground, mBackground, W);
+ }
+ 
+ // ---------------------------------------------------------------------------
+@@ -317,8 +382,12 @@ DrawCenteredIn (
+ 
+   Cw = UNIXNU_GLYPH_WIDTH * Scale;
+   FitText (Text, Width / Cw, Fit);
+-  W = StrLen (Fit) * Cw;
+-  DrawText (Ui, Left + (Width - W) / 2, Y, Fit, Scale, Foreground, mBackground, 0);
++  W = TextWidth (Fit, Scale);
++  if (W > Width) {
++    W = Width;
++  }
++
++  DrawText (Ui, Left + (Width - W) / 2, Y, Fit, Scale, Foreground, mBackground, W);
+ }
+ 
+ STATIC
+@@ -403,7 +472,7 @@ PortraitHeader (
+ 
+   Y += Rule + Ch / 2;
+   if (Draw) {
+-    UnicodeSPrint (Line, sizeof (Line), L"version %a", UNIXNU_VERSION_STRING);
++    UnicodeSPrint (Line, sizeof (Line), Config->Chinese ? L"\u7248\u672c %a" : L"version %a", UNIXNU_VERSION_STRING);
+     DrawCenteredIn (Ui, Ui->Margin, Inner, Y, Line, FooterScale (Ui), mDim);
+   }
+ 
+@@ -530,7 +599,7 @@ DrawFramePortrait (
+   Line[0] = L'\0';
+   Extra   = Ui->StatusLines * PORTRAIT_STATUS_ROWS;
+   if (Config->Error[0] != '\0') {
+-    UnicodeSPrint (Line, sizeof (Line), L"config error: %a", Config->Error);
++    UnicodeSPrint (Line, sizeof (Line), Config->Chinese ? L"\u914d\u7f6e\u9519\u8bef: %a" : L"config error: %a", Config->Error);
+   } else if (Config->Notice[0] != '\0') {
+     UnicodeSPrint (Line, sizeof (Line), L"%a", Config->Notice);
+   }
+@@ -653,8 +722,9 @@ UniXNUUiInit (
+   EFI_STATUS  Status;
+ 
+   ZeroMem (Ui, sizeof (*Ui));
+-  Ui->Mode  = UniXNUUiHeadless;
+-  Ui->Theme = Config->Theme;
++  Ui->Mode    = UniXNUUiHeadless;
++  Ui->Theme   = Config->Theme;
++  Ui->Chinese = Config->Chinese;
+ 
+   if ((Config->Console == UniXNUConsoleAuto) || (Config->Console == UniXNUConsoleGraphics)) {
+     Status = EFI_NOT_FOUND;
+@@ -734,7 +804,7 @@ UniXNUUiDrawFrame (
+     Ui->VisibleRows = MIN (Config->EntryCount, Ui->TextRows > 8 ? Ui->TextRows - 8 : 1);
+     Ui->FooterTop   = Ui->TextRows - STATUS_LINES - 2;
+     if (Config->Error[0] != '\0') {
+-      UnicodeSPrint (Line, sizeof (Line), L"config error: %a", Config->Error);
++      UnicodeSPrint (Line, sizeof (Line), Config->Chinese ? L"\u914d\u7f6e\u9519\u8bef: %a" : L"config error: %a", Config->Error);
+       TextPrintAt (Ui, Ui->FooterTop + STATUS_LINES, EFI_LIGHTRED | EFI_BACKGROUND_BLACK, Line);
+     } else if (Config->Notice[0] != '\0') {
+       UnicodeSPrint (Line, sizeof (Line), L"%a", Config->Notice);
+@@ -791,7 +861,7 @@ UniXNUUiDrawFrame (
+     Y += Ch * 2 + Ch / 2;
+   }
+ 
+-  UnicodeSPrint (Line, sizeof (Line), L"version %a  |  %s", UNIXNU_VERSION_STRING, Config->SourceLabel);
++  UnicodeSPrint (Line, sizeof (Line), Config->Chinese ? L"\u7248\u672c %a  |  %s" : L"version %a  |  %s", UNIXNU_VERSION_STRING, Config->SourceLabel);
+   DrawCentered (Ui, Y, Line, Ui->Scale, mDim);
+   Y += Ch + Ch / 2;
+   Ui->ContentTop = Y;
+@@ -816,7 +886,7 @@ UniXNUUiDrawFrame (
+   Ui->VisibleRows = MIN (Config->EntryCount, MaxRows);
+ 
+   if (Config->Error[0] != '\0') {
+-    UnicodeSPrint (Line, sizeof (Line), L"config error: %a", Config->Error);
++    UnicodeSPrint (Line, sizeof (Line), Config->Chinese ? L"\u914d\u7f6e\u9519\u8bef: %a" : L"config error: %a", Config->Error);
+     DrawCentered (Ui, Ui->FooterTop + STATUS_LINES * (Ch + Ch / 3), Line, Ui->Scale, mError);
+   } else if (Config->Notice[0] != '\0') {
+     UnicodeSPrint (Line, sizeof (Line), L"%a", Config->Notice);
+diff --git a/package/UniXNUPkg/Library/UniXNULib/UiOcLike.c b/package/UniXNUPkg/Library/UniXNULib/UiOcLike.c
+index 51608a7..d221e87 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/UiOcLike.c
++++ b/package/UniXNUPkg/Library/UniXNULib/UiOcLike.c
+@@ -993,7 +993,7 @@ DrawStatusSubtitle (
+     }
+   }
+ 
+-  Color = (StrCmp (Text, L"Select an entry") == 0) ? mDim : mAmber;
++  Color = ((StrCmp (Text, L"Select an entry") == 0) || (StrCmp (Text, L"\u9009\u62e9\u542f\u52a8\u9879") == 0)) ? mDim : mAmber;
+   if (Ui->Portrait) {
+     DrawCenteredIn (Ui, AreaLeft, AreaWidth, Y, Text, Scale, Color, mBackground);
+   } else {
+diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+index 2128590..419b823 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
++++ b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+@@ -19,6 +19,7 @@
+   Config.c
+   Font.c
+   FontOcLike.c
++  FontZh.c
+   Inject.c
+   Kext.c
+   Logo.c
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Volume.c b/package/UniXNUPkg/Library/UniXNULib/Volume.c
+index 15b602c..bfb0042 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Volume.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Volume.c
+@@ -20,6 +20,13 @@ UniXNUAsciiToUnicode (
+   CHAR16  *Out;
+   UINTN   Len;
+   UINTN   Index;
++  UINTN   At;
++  UINT8   First;
++  UINT8   Next;
++  UINT32  CodePoint;
++  UINTN   Needed;
++  UINTN   Byte;
++  BOOLEAN Valid;
+ 
+   if (String == NULL) {
+     return NULL;
+@@ -31,14 +38,61 @@ UniXNUAsciiToUnicode (
+     return NULL;
+   }
+ 
+-  for (Index = 0; Index < Len; Index++) {
+-    //
+-    // UTF-8 continuation/lead bytes cannot be shown by the built-in font.
+-    //
+-    Out[Index] = ((UINT8)String[Index] < 0x80) ? (CHAR16)String[Index] : L'?';
++  At = 0;
++  for (Index = 0; Index < Len;) {
++    First = (UINT8)String[Index++];
++    if (First < 0x80) {
++      Out[At++] = First;
++      continue;
++    }
++
++    if ((First & 0xE0) == 0xC0) {
++      CodePoint = First & 0x1F;
++      Needed    = 1;
++    } else if ((First & 0xF0) == 0xE0) {
++      CodePoint = First & 0x0F;
++      Needed    = 2;
++    } else if ((First & 0xF8) == 0xF0) {
++      CodePoint = First & 0x07;
++      Needed    = 3;
++    } else {
++      Out[At++] = L'?';
++      continue;
++    }
++
++    Valid = TRUE;
++    if (Index + Needed > Len) {
++      Valid = FALSE;
++    } else {
++      for (Byte = 0; Byte < Needed; Byte++) {
++        Next = (UINT8)String[Index + Byte];
++        if ((Next & 0xC0) != 0x80) {
++          Valid = FALSE;
++          break;
++        }
++
++        CodePoint = (CodePoint << 6) | (Next & 0x3F);
++      }
++    }
++
++    if (!Valid) {
++      Out[At++] = L'?';
++      continue;
++    }
++
++    Index += Needed;
++    if (((CodePoint >= 0xD800) && (CodePoint <= 0xDFFF)) || (CodePoint > 0x10FFFF)) {
++      Out[At++] = L'?';
++    } else if (CodePoint <= 0xFFFF) {
++      Out[At++] = (CHAR16)CodePoint;
++    } else {
++      CodePoint -= 0x10000;
++      Out[At++] = (CHAR16)(0xD800 + (CodePoint >> 10));
++      Out[At++] = (CHAR16)(0xDC00 + (CodePoint & 0x3FF));
++    }
+   }
+ 
+-  Out[Len] = L'\0';
++  Out[At] = L'\0';
+   return Out;
+ }
+ 
+diff --git a/scripts/unixnu/payload.py b/scripts/unixnu/payload.py
+index d0431bc..ef2f7df 100644
+--- a/scripts/unixnu/payload.py
++++ b/scripts/unixnu/payload.py
+@@ -259,7 +259,16 @@ def build(ctx, kernel=None):
+     theme = (getattr(args, 'boot_menu_theme', None) or os.environ.get('UNIXNU_BOOT_MENU_THEME') or spec.get('boot_menu_theme') or 'default').lower()
+     if theme not in ('default', 'oc-like'):
+         raise Error(f'boot_menu_theme must be default or oc-like, got {theme!r}')
+-    ui_block = f'[ui]\ntheme = "{theme}"\n' if theme != 'default' else ''
++    language = spec.get('boot_menu_language') or 'en'
++    if language not in ('en', 'zh-CN'):
++        raise Error(f'boot_menu_language must be en or zh-CN, got {language!r}')
++    zh = language == 'zh-CN'
++    ui_lines = []
++    if theme != 'default':
++        ui_lines.append(f'theme = "{theme}"')
++    if language != 'en':
++        ui_lines.append(f'language = "{language}"')
++    ui_block = ('[ui]\n' + '\n'.join(ui_lines) + '\n') if ui_lines else ''
+     initrd = 'initrd = "Payloads/scratch-data.img"\n' if data else ''
+     loader = '' if spec.get('loader', 'firmware') == 'firmware' else '[[driver]]\npath = "Payloads/DarwinBoot.efi"\n'
+     config = (f'version = 1\n[boot]\ntimeout = {spec.get("timeout", 3)}\ndefault = "xnu"\n{ui_block}[kits]\nautoload = false\n{loader}'
+@@ -274,14 +283,18 @@ def build(ctx, kernel=None):
+         if not install.get('confirm') or not titles or len(titles) != len(extra):
+             raise Error('board.toml [payload.install] needs confirm and equally long confirm_titles and confirm_args')
+         # The second boot menu entry: the same kernel and seed behind a confirmation whose choices add a boot argument (for example the Data reset).
+-        config += (f'[[entry]]\nid = "install"\ntitle = {json.dumps(install.get("title", "Install and boot"))}\n'
++        install_title = '\u5b89\u88c5\u5e76\u542f\u52a8' if zh else 'Install and boot'
++        config += (f'[[entry]]\nid = "install"\ntitle = {json.dumps(install.get("title", install_title), ensure_ascii=False)}\n'
+                    f'confirm = {json.dumps(install["confirm"])}\nconfirm_titles = {json.dumps(titles)}\nconfirm_args = {json.dumps(extra)}\n'
+                    f'type = "xnu"\npath = "Payloads/kernel.macho"\n{initrd}args = "{line}"\n')
+     # A loaded configuration replaces the built-in menu (UniXNULib Config.c) and with it that menu's Restart and Power off.
+-    config += ('[[entry]]\nid = "reset"\ntitle = "Restart"\ntype = "action"\naction = "reset"\n'
+-               '[[entry]]\nid = "shutdown"\ntitle = "Power off"\ntype = "action"\naction = "shutdown"\n')
++    reset_title = '\u91cd\u542f' if zh else 'Restart'
++    shutdown_title = '\u5173\u673a' if zh else 'Power off'
++    tools_title = '\u5de5\u5177' if zh else 'Tools'
++    config += (f'[[entry]]\nid = "reset"\ntitle = "{reset_title}"\ntype = "action"\naction = "reset"\n'
++               f'[[entry]]\nid = "shutdown"\ntitle = "{shutdown_title}"\ntype = "action"\naction = "shutdown"\n')
+     if spec.get('tools'):
+-        config += ('[[entry]]\nid = "tools"\ntitle = "Tools"\ntype = "action"\naction = "tools"\n')
++        config += f'[[entry]]\nid = "tools"\ntitle = "{tools_title}"\ntype = "action"\naction = "tools"\n'
+     (stage / 'EFI/UniXNU/unixnu.toml').write_text(config)
+     for path in [stage, *stage.rglob('*')]:
+         os.utime(path, (EPOCH, EPOCH))
