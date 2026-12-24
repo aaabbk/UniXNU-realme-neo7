@@ -66,7 +66,7 @@ index a33ee77..e4b6590 100644
      if stub_names:
          (output / 'native-stubs.c').write_text(''.join(f'long {name[1:]};\n' for name in stub_names))   # the linker names carry the leading underscore
 diff --git a/scripts/build-xnu-4k-baseline.sh b/scripts/build-xnu-4k-baseline.sh
-index e183de2..078a263 100755
+index e183de2..c0d7bdd 100755
 --- a/scripts/build-xnu-4k-baseline.sh
 +++ b/scripts/build-xnu-4k-baseline.sh
 @@ -191,9 +191,11 @@ if [ -d "$CRYPTO_OBJECT_DIR" ]; then
@@ -84,6 +84,46 @@ index e183de2..078a263 100755
  else
    EXTRA_MAKE_ARGS+=("prng_random.o_CFLAGS_ADD=")
  fi
+@@ -868,3 +870,39 @@ if [ "${XNU_SOURCE_CORECRYPTO14:-0}" = 1 ] && [ "$CRYPTO_BOOTSTRAP_MODE" = sourc
+   python3 scripts/seal-source-crypto-kernel.py \
+     build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped
+ fi
++
++# The Linux toolchain's ld64 derives the arm64e capability bits from its input
++# objects and never sets CPU_SUBTYPE_ARM64E_KERNEL_ABI (0x40000000). The native
++# kernel is a kernel-v0 image, but its com.apple.kernel fileset member then
++# keeps 0x80000002 while the collection header uses 0xc0000002, and
++# DarwinBoot's ParseKernel rejects that mismatch with Load Error. Mark the
++# linked native MH_EXECUTE header with the kernel ABI bit before the prelink
++# emitter copies it into the fileset; only the header subtype changes.
++if [ "$BOOTSTRAP" = 0 ]; then
++  python3 - <<'PY'
++import struct
++from pathlib import Path
++
++root = Path('build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837')
++seen = False
++for name in ('mach.development.bcm2837.unstripped.noctf',
++             'mach.development.bcm2837.unstripped'):
++    path = root / name
++    if not path.is_file():
++        continue
++    data = bytearray(path.read_bytes())
++    magic, cputype, subtype, filetype = struct.unpack_from('<4I', data)
++    if (magic, cputype, filetype) != (0xfeedfacf, 0x100000c, 2):
++        continue
++    if (subtype & 0xff) != 2:
++        raise SystemExit(f'{path}: unexpected arm64e Mach-O cpusubtype {subtype:#x}')
++    seen = True
++    marked = subtype | 0x40000000
++    if marked != subtype:
++        struct.pack_into('<I', data, 8, marked)
++        path.write_bytes(data)
++        print(f'kernel ABI: {path.name} cpusubtype {subtype:#x} -> {marked:#x}')
++if not seen:
++    raise SystemExit('native kernel Mach-O not found for the arm64e ABI mark')
++PY
++fi
 diff --git a/scripts/linux/prepare-xnu.py b/scripts/linux/prepare-xnu.py
 index efef7a6..2e4edd1 100755
 --- a/scripts/linux/prepare-xnu.py

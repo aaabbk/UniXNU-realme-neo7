@@ -22,6 +22,30 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def fileset_kernel_subtypes(data):
+    """Return the fileset header and com.apple.kernel member cpusubtypes."""
+    magic, cputype, subtype, filetype, ncmds, sizeofcmds = struct.unpack_from('<6I', data, 0)
+    assert (magic, cputype, filetype) == (0xfeedfacf, 0x100000C, 12), 'kernel.macho is not an arm64e MH_FILESET'
+    assert 32 + sizeofcmds <= len(data), 'fileset load commands exceed the image'
+    offset = 32
+    member = None
+    for _ in range(ncmds):
+        command, length = struct.unpack_from('<II', data, offset)
+        assert length >= 8 and length % 8 == 0 and offset + length <= 32 + sizeofcmds, 'bad fileset load command'
+        if command == 0x80000035:
+            name = struct.unpack_from('<I', data, offset + 24)[0]
+            assert 32 <= name < length, 'fileset entry name outside its command'
+            end = data.index(b'\0', offset + name)
+            if data[offset + name:end] == b'com.apple.kernel':
+                member = struct.unpack_from('<Q', data, offset + 16)[0]
+                member_magic, member_cpu, member_subtype, member_filetype = struct.unpack_from('<4I', data, member)
+                assert (member_magic, member_cpu, member_filetype) == (0xfeedfacf, 0x100000C, 2), \
+                    'com.apple.kernel is not an arm64e MH_EXECUTE'
+                return subtype, member_subtype
+        offset += length
+    raise AssertionError('com.apple.kernel fileset entry missing')
+
+
 def read_fat32(path):
     data = path.read_bytes()
     assert struct.unpack_from('<H', data, 11)[0] == 512, 'FAT bytes per sector'
@@ -153,8 +177,13 @@ def main():
     assert boot['image_bytes'] == len(data) and boot['image_sha256'] == sha256(data), 'boot.json image identity mismatch'
     assert boot['hardware_tested'] is False, 'receipt claims hardware testing'
     assert kernel_record['page_size'] == board['arch']['page_size'] == 16384, 'kernel page size mismatch'
-    assert kernel_record['candidate_sha256'] == sha256(kernel_path.read_bytes()), 'kernel.macho hash mismatch'
+    kernel_data = kernel_path.read_bytes()
+    assert kernel_record['candidate_sha256'] == sha256(kernel_data), 'kernel.macho hash mismatch'
     assert kernel_record['mapping_complete'] is False and kernel_record['loadable'] is False, 'prelink record overstates completeness'
+    fileset_subtype, member_subtype = fileset_kernel_subtypes(kernel_data)
+    assert fileset_subtype == member_subtype, (
+        f'fileset/native kernel cpusubtype mismatch: {fileset_subtype:#x} vs {member_subtype:#x}; '
+        'DarwinBoot would return Load Error')
 
     for name, path in (('boot.img', boot_path), ('kernel.macho', kernel_path), ('payload.img', payload_path)):
         output = manifest['outputs'][name]
@@ -186,6 +215,7 @@ def main():
     print('  DTB', len(tree), 'bytes,', sha256(tree))
     print('payload.img:', payload_size, 'bytes,', sha256(fat))
     print('kernel.macho:', kernel_path.stat().st_size, 'bytes,', sha256(kernel_path.read_bytes()))
+    print('  fileset/kernel cpusubtype', hex(fileset_subtype))
     print('  page_size', kernel_record['page_size'], 'missing sites', sum(sum(v.values()) for v in kernel_record['missing'].values()), 'stubbed sites', sum(sum(v.values()) for v in kernel_record['stubbed'].values()))
     print('OK')
 
