@@ -5,7 +5,9 @@ realme Neo7 after moving `FD_BASE` past the embedded payload: XNU kernel, payloa
 and Android boot v4 `boot.img`. The artifacts were downloaded and checked on the host, including
 the BootShim `text_offset` and the memory-map descriptors inside the extracted FD. No device run
 has happened and no hardware boot is claimed. Run `51465075264` is superseded; it used the old
-`FD_BASE=0x40400000`.
+`FD_BASE=0x40400000`. The retained boot outputs are
+`/mnt/DSH-GO/XNU/XNU-boot-unixnu-51499471332.img` and the same-name `.json`; temporary CI
+downloads and extraction artifacts were deleted.
 
 **Build revisions:** device `f526058c80d2f1a2180e5ed79b0cde8aeea2453f`,
 UEFI `4830e304cd097baf77294a1630f750abfe3863c5`, UniXNU
@@ -17,7 +19,9 @@ UEFI `4830e304cd097baf77294a1630f750abfe3863c5`, UniXNU
 Run `51499471332` (`package-linux`, `main`) resolved 6 components and 101 XNU patch entries and
 completed these stages: kernel, prelink, UniXNU package, payload, firmware, boot image and
 manifest verify. The `linux-images-27` artifact was downloaded to
-`/root/XNU/work/ci/run-51499471332-artifacts` and every output hash was recomputed.
+`/root/XNU/work/ci/run-51499471332-artifacts` and every output hash was recomputed; after
+verification the boot outputs were retained at `/mnt/DSH-GO/XNU/` and the temporary download
+was removed.
 `python3 scripts/verify-boot-artifact.py <artifact-dir>` checks the boot header, the BootShim
 `text_offset` (default `0x42000000`), the embedded payload FAT tree and every receipt hash.
 
@@ -52,7 +56,8 @@ manifest verify. The `linux-images-27` artifact was downloaded to
 ### UEFI FD and memory map
 
 - The FD was extracted from `combined[336:336+2,097,152]` to
-  `work/ci/fd-51499471332/SILICIUM_UEFI.fd`; its SHA-256
+  `work/ci/fd-51499471332/SILICIUM_UEFI.fd` during verification (temporary; deleted after
+  checking); its SHA-256
   `1a02716e9aaf210f87165d546bec4253139442c20029be7fa65a679d637b4a72` matches `boot.json`.
 - The built FD contains the strings `BootShim Source`, `Free 01`, `UEFI Stack`, `DXE Heap`
   and `Payload Mailbox`, and one each of the descriptor `(base, size)` pairs

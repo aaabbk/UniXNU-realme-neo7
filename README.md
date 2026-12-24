@@ -14,7 +14,9 @@ UEFI Stack `0x42200000+0x40000` and DXE Heap `0x42280000+0x1000000`. The artifac
 were downloaded and checked on the host. The prelink is not mapping-complete (479 unresolved
 sites, 2337 stubbed sites), `hardware_tested=false`, and no device run has happened; the first
 `fastboot boot` is the owner's decision. Run `51465075264` is history only (old
-`FD_BASE=0x40400000` image, not for device use).
+`FD_BASE=0x40400000` image, not for device use). The verified boot outputs are retained at
+`/mnt/DSH-GO/XNU/XNU-boot-unixnu-51499471332.img` and the same-name `.json`; temporary CI
+downloads are removed after verification.
 
 The previous route, `YukinoXNU` (LK) → XNU, stays untouched as the v234 rollback and hardware
 reference. Its 279-site prelink fixture and `collection.img` are not imported.

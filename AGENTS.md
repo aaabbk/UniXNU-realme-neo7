@@ -36,6 +36,9 @@ Read `README.md`, `porting.toml` and the official guides before changing anythin
 - XNU/UEFI builds run on macOS with the Apple toolchain or on the Ubuntu 24.04 `package-linux`
   workflow; this aarch64 Linux host only does static resolution, DTS parsing, hashes and record
   checks. A host build is not a device run.
+- Retain CI boot outputs at `/mnt/DSH-GO/XNU/` with the run id in the filename and a matching
+  `.json` receipt; treat `/root/XNU/work/ci` as temporary and delete its downloads after
+  verification.
 
 ## What is pending (do not fake)
 
