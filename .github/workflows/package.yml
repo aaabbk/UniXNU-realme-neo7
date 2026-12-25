@@ -72,8 +72,11 @@ jobs:
           set -eu
           # Keep parity with package-linux: the menu/Android patches are board
           # inputs, not Linux-only. The tooling patch carries the arm64e ABI
-          # and reference-builder exports this kernel needs.
+          # and reference-builder exports this kernel needs. Xcode 26.3 dropped
+          # a warning option the component driver still names; the additional
+          # patch keeps that compatibility flag non-fatal under -Werror.
           git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/linux-arm64e-ios27-tooling.patch"
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/macos-xcode26-unknown-warning.patch"
           git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/realme-neo7-menu-zh-cn.patch"
           git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/realme-neo7-android-chainload.patch"
           git -C UniXNU diff --stat
