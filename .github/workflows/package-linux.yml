@@ -292,6 +292,28 @@ jobs:
           fi
           exit "$rc"
 
+      - name: Verify the LTO fileset reference
+        run: |
+          set -eu
+          # Linux cctools/ld64 in this toolchain has no LTO support, so the
+          # wrapper builds a snapshot reference. The 24A446 prelink requires an
+          # LTO reference; refuse before uploading a boot image that would
+          # panic in corecrypto.
+          reference="UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+          test -s "$reference"
+          python3 - "$reference" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          reference = pathlib.Path(sys.argv[1])
+          record = reference.with_suffix(".json")
+          mode = json.loads(record.read_text()).get("inputs", {}).get("mode")
+          print("fileset reference mode:", mode)
+          if mode != "lto":
+              raise SystemExit("refusing to publish: this Linux toolchain built a non-LTO fileset reference")
+          PY
+
       - name: Verify boot image
         run: |
           set -eu

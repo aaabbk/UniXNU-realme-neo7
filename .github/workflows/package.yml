@@ -17,10 +17,10 @@ on:
         type: choice
         options: ["macos-15-intel", "macos-26"]
         default: "macos-15-intel"
-      init_data:
-        description: "Create a NEW first-install Data seed (needed when no seed cache exists)"
-        type: boolean
-        default: true
+      seed_run_id:
+        description: "Run id whose linux-images-27 artifact carries the first-install Data seed"
+        type: string
+        default: "51622442741"
       unique_chip_id:
         description: "Optional 8-hex platform seed (empty: secret UNIXNU_UNIQUE_CHIP_ID, else 00000001)"
         type: string
@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: package-${{ github.ref }}
@@ -65,6 +66,17 @@ jobs:
           ref: realme-neo7
           path: uefi-realme-neo7
           submodules: recursive
+
+      - name: Apply UniXNU fixes for the realme Neo7
+        run: |
+          set -eu
+          # Keep parity with package-linux: the menu/Android patches are board
+          # inputs, not Linux-only. The tooling patch carries the arm64e ABI
+          # and reference-builder exports this kernel needs.
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/linux-arm64e-ios27-tooling.patch"
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/realme-neo7-menu-zh-cn.patch"
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/.github/patches/realme-neo7-android-chainload.patch"
+          git -C UniXNU diff --stat
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -206,42 +218,73 @@ jobs:
           echo "UNIXNU_UNIQUE_CHIP_ID=$SEED" >> "$GITHUB_ENV"
           echo "key=data-seed-$SEED-${{ inputs.os }}-16k" >> "$GITHUB_OUTPUT"
 
-      - name: Restore installation seed
-        id: seed-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
-            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
-          key: ${{ steps.seed.outputs.key }}
+      - name: Download the first-install Data seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          rm -rf seed seed-image
+          mkdir -p seed
+          if ! gh run download "${{ inputs.seed_run_id }}" \
+              -R "${{ github.repository }}" \
+              -n "installation-seed-${{ inputs.os }}" -D seed; then
+            echo "::warning::installation-seed-${{ inputs.os }} is unavailable; extracting the seed from the linux-images artifact of run ${{ inputs.seed_run_id }}"
+            gh run download "${{ inputs.seed_run_id }}" \
+              -R "${{ github.repository }}" \
+              -n "linux-images-${{ inputs.os }}" -D seed-image
+            python3 - <<'PY'
+          import importlib.util
+          import pathlib
+
+          verifier = pathlib.Path('device/scripts/verify-boot-artifact.py')
+          spec = importlib.util.spec_from_file_location('verify_boot_artifact', verifier)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+
+          payload = pathlib.Path('seed-image/payload/payload.img')
+          _fat, files, read_chain = module.read_fat32(payload)
+          node = files['/EFI/UniXNU/Payloads/scratch-data.img']
+          data = read_chain(node[0])[:node[1]]
+          pathlib.Path('seed/data.dbr').write_bytes(data)
+          print('extracted scratch-data.img', len(data), 'bytes')
+          PY
+          fi
+          test -s seed/data.dbr
+          sha256sum seed/data.dbr
 
       - name: Package
         working-directory: device
         env:
           GITHUB_TOKEN: ${{ github.token }}
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
-          INIT_DATA: ${{ inputs.init_data }}
-          SEED_CACHE_HIT: ${{ steps.seed-cache.outputs.cache-hit }}
         run: |
           set -eu
           if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
             export UNIXNU_LAB_PASSWORD="password"
             echo "::warning::UNIXNU_LAB_PASSWORD is not set; using the public default 'password'."
           fi
-          args=(--os "${{ inputs.os }}" --uefi ../uefi-realme-neo7 --unixnu ../UniXNU)
-          if [ "$INIT_DATA" = true ] && [ "${SEED_CACHE_HIT:-false}" != true ]; then
-            args+=(--init-data)
-          fi
+          args=(--os "${{ inputs.os }}" --uefi ../uefi-realme-neo7 --unixnu ../UniXNU
+                --data-ramdisk ../seed/data.dbr)
           scripts/package.sh "${args[@]}"
 
-      - name: Save installation seed
-        if: always() && steps.seed-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/data.dbr
-            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/runtime/inputs.json
-          key: ${{ steps.seed.outputs.key }}
+      - name: Verify the LTO fileset reference
+        if: always()
+        run: |
+          set -eu
+          reference="UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+          test -s "$reference"
+          python3 - "$reference" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          reference = pathlib.Path(sys.argv[1])
+          record = reference.with_suffix(".json")
+          mode = json.loads(record.read_text()).get("inputs", {}).get("mode")
+          print("fileset reference mode:", mode)
+          if mode != "lto":
+              raise SystemExit("refusing to publish: the iOS 27 fileset reference is not LTO")
+          PY
 
       - name: Show boot image receipt
         if: success()
