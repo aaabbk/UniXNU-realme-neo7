@@ -1,6 +1,34 @@
 # Verification record
 
-**State (2026-12-24):** Ubuntu 24.04 CI run `51499471332` rebuilt the full UniXNU package for
+**State (2026-12-25):** macOS 26-intel package run `51776884073` completed the v8 image from
+device `7e2b4baf9b762c2711167d5b263d791964507a9b` and UEFI
+`e52c6dd3b3a9c347f7d034f13919090535042df6`. The v8 UEFI change moves the Android kernel copy
+and D/I cache maintenance before `ExitBootServices`, adds the pre-EBS
+`AndroidBoot: image copied to ...` checkpoint, and leaves only the Android pmsg boundary,
+`MemoryFence()` and `SMC 0xC2000115` after EBS. The host verifier exits 0 with `OK`,
+missing=2, stubbed=25 and empty corecrypto missing:
+
+| Output | Size | SHA-256 |
+| --- | ---: | --- |
+| `boot.img` | 46,170,112 B | `a007bc5ad492fa08c68581eadf9041e1791e8f91cce6ded16b9e1a627a14ed66` |
+| `kernel.macho` | 95,764,480 B | `0dafa07fad44bea6a50c289ae2e66a9d8c118cfc26000374bee98290f3ede6c4` |
+| `payload.img` | 201,326,592 B | `d4daa4d268b2a65d7b33f8d7c54fc6bf50948ed5aea61ce62e689505bc018850` |
+
+The boot image is retained as `/mnt/DSH-GO/XNU/XNU-boot-unixnu-v8.img`; v7 was removed from
+`/mnt` and its backup remains at `/root/XNU/work/ci-run-51754627321/boot/boot.img`. The v8 FD
+extracted from the boot image is `fc7e2665cbad57bc9651c984a2d3b7850049419157aa6f7efbb1c8bef1aaeb3c`
+(the independent `uefi-fd` run `51773389853` produced
+`c7d9bbd2d82d301e44b1c7be51b3de3225c66cad8fbf7cc2958e0c47c0c52a96`; the package job rebuilds
+EDK2, whose output is not byte-reproducible). Decompressing the packaged FVMAIN contains the
+wide AndroidBoot image-copied string and no old `K70U_UEFI_PSTORE_BEGIN`.
+
+The supplied `/root/XNU/log/pmsg-ramoops-0` (23,467 B, SHA-256
+`593477664059dd9926d31a0394ecb08cf0c9b9b32c1e81917c9084add18229c7`) has no
+`==UNXNU-PMSG-ANDROID-BEGIN==`; it shows XNU passing `corecrypto_kext_start` followed by a
+`Kernel data abort` at `pc 0xfffffff00b401db4`. It is not evidence that the Android handoff
+ran, and v8 has **not** been hardware-booted. No UFS or partition was written.
+
+**Earlier state (2026-12-24, superseded):** Ubuntu 24.04 CI run `51499471332` rebuilt the full UniXNU package for
 realme Neo7 after moving `FD_BASE` past the embedded payload: XNU kernel, payload, 2 MiB UEFI FD
 and Android boot v4 `boot.img`. The artifacts were downloaded and checked on the host, including
 the BootShim `text_offset` and the memory-map descriptors inside the extracted FD. No device run
