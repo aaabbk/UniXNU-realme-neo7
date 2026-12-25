@@ -1,0 +1,38 @@
+name: probe-xcode
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    steps:
+      - name: Probe Xcode toolchain
+        run: |
+          set -u
+          echo "xcode-select: $(xcode-select -p)"
+          echo "DEVELOPER_DIR: ${DEVELOPER_DIR:-unset}"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          for f in clang clang++ lld-link llvm-lib llvm-rc llvm-objcopy llvm-nm llvm-ar llvm-as ld; do
+            p="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/$f"
+            if [ -x "$p" ]; then echo "XCODE_HAS $f $p"; else echo "XCODE_NO $f"; fi
+          done
+          echo "--- which clang"
+          which -a clang 2>/dev/null || true
+          echo "--- clang --version"
+          clang --version 2>/dev/null || true
+          echo "--- xcrun -find clang"
+          xcrun -find clang 2>/dev/null || true
+          echo "--- xcrun --sdk iphoneos -find clang"
+          xcrun --sdk iphoneos -find clang 2>/dev/null || true
+          echo "--- brew llvm@20"
+          BREW_LLVM="$(brew --prefix llvm@20 2>/dev/null || true)"
+          echo "BREW_LLVM=$BREW_LLVM"
+          if [ -n "$BREW_LLVM" ]; then
+            for f in clang lld-link llvm-lib llvm-rc llvm-objcopy llvm-nm; do
+              if [ -x "$BREW_LLVM/bin/$f" ]; then echo "BREW_HAS $f $BREW_LLVM/bin/$f"; else echo "BREW_NO $f"; fi
+            done
+          fi
