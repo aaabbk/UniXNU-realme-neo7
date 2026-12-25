@@ -192,6 +192,9 @@ def main():
     kernel_data = kernel_path.read_bytes()
     assert kernel_record['candidate_sha256'] == sha256(kernel_data), 'kernel.macho hash mismatch'
     assert kernel_record['mapping_complete'] is False and kernel_record['loadable'] is False, 'prelink record overstates completeness'
+    corecrypto_missing = kernel_record['missing'].get('com.apple.kec.corecrypto', {})
+    assert '0xfffffff007e00ad8' not in corecrypto_missing, \
+        'corecrypto kprintf target 0xfffffff007e00ad8 is still unmapped'
     fileset_subtype, member_subtype = fileset_kernel_subtypes(kernel_data)
     assert fileset_subtype == member_subtype, (
         f'fileset/native kernel cpusubtype mismatch: {fileset_subtype:#x} vs {member_subtype:#x}; '
@@ -251,6 +254,8 @@ def main():
     print('  Android Image', android_size, 'bytes, Image size', android_image_size, ',', sha256(android_kernel))
     print('  ADT PackedRAMDisk reserved; XNU console -> ramoops pmsg 0x480f0000; Android menu entry uses', board['payload']['android_entry'])
     print('  page_size', kernel_record['page_size'], 'missing sites', sum(sum(v.values()) for v in kernel_record['missing'].values()), 'stubbed sites', sum(sum(v.values()) for v in kernel_record['stubbed'].values()))
+    print('  unresolved targets', [(owner, address) for owner, targets in kernel_record['missing'].items() for address in targets])
+    print('  corecrypto missing targets', corecrypto_missing)
     print('OK')
 
 

@@ -332,3 +332,6 @@ jobs:
           if-no-files-found: ignore
           path: |
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/logs/
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.json
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.failed.json
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.map.json
