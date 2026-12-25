@@ -16,7 +16,9 @@ source = candidates[0]
 out = ROOT / 'build/link-stubs'
 out.mkdir(parents=True, exist_ok=True)
 obj, archive = out / 'LinkStubs.o', out / 'libLinkStubs.a'
-subprocess.run(['xcrun', 'clang', '-target', TRIPLE, '-mkernel', '-Os', '-Wall', '-Werror',
+sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+subprocess.run(['xcrun', '--sdk', 'iphoneos', 'clang', '-target', TRIPLE, '-isysroot', sdk,
+                '-mkernel', '-Os', '-Wall', '-Werror',
                 '-c', str(source), '-o', str(obj)], check=True)
 archive.unlink(missing_ok=True)
 subprocess.run(['xcrun', 'ar', 'rcs', str(archive), str(obj)], check=True)
