@@ -238,8 +238,11 @@ jobs:
           echo "$TOOLCHAIN" >> "$GITHUB_PATH"
           CC_PATH="$(DEVELOPER_DIR="$XCODE_DEV" xcrun -find clang)"
           CXX_PATH="$(DEVELOPER_DIR="$XCODE_DEV" xcrun -find clang++)"
-          case "$CC_PATH" in "$TOOLCHAIN"/*) ;; *) echo "unexpected clang: $CC_PATH" >&2; exit 1 ;; esac
-          case "$CXX_PATH" in "$TOOLCHAIN"/*) ;; *) echo "unexpected clang++: $CXX_PATH" >&2; exit 1 ;; esac
+          TOOLCHAIN_REAL="$(cd "$TOOLCHAIN" && pwd -P)"
+          CC_DIR_REAL="$(cd "$(dirname "$CC_PATH")" && pwd -P)"
+          CXX_DIR_REAL="$(cd "$(dirname "$CXX_PATH")" && pwd -P)"
+          [ "$CC_DIR_REAL" = "$TOOLCHAIN_REAL" ] || { echo "unexpected clang: $CC_PATH" >&2; exit 1; }
+          [ "$CXX_DIR_REAL" = "$TOOLCHAIN_REAL" ] || { echo "unexpected clang++: $CXX_PATH" >&2; exit 1; }
           "$CC_PATH" --version | grep -q 'Apple clang' || {
             echo "not Apple clang: $CC_PATH" >&2
             exit 1
