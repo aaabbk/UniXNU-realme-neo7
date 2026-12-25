@@ -86,6 +86,26 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check out YukinoXNU (stock Android kernel reference)
+        uses: actions/checkout@v4
+        with:
+          repository: aaabbk/YukinoXNU
+          ref: f65a4a7891cac7ea78874d435728dc1c856a4d25
+          path: YukinoXNU
+          sparse-checkout: |
+            inputs/realme-RE6022L1/boot.base.img
+            build/extract-android-image.py
+          sparse-checkout-cone-mode: false
+
+      - name: Extract the stock Android kernel
+        run: |
+          set -eu
+          mkdir -p device/build
+          python3 YukinoXNU/build/extract-android-image.py \
+            YukinoXNU/inputs/realme-RE6022L1/boot.base.img \
+            device/build/android-kernel.raw
+          sha256sum device/build/android-kernel.raw
+
       - name: Select Xcode
         run: |
           set -eu
@@ -288,6 +308,13 @@ jobs:
           if mode != "lto":
               raise SystemExit("refusing to publish: the iOS 27 fileset reference is not LTO")
           PY
+
+      - name: Verify boot image
+        if: success()
+        run: |
+          set -eu
+          work="UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7"
+          python3 device/scripts/verify-boot-artifact.py "$work"
 
       - name: Show boot image receipt
         if: success()
