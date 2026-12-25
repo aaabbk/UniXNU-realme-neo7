@@ -133,7 +133,7 @@ jobs:
       - name: Install the prebuilt LLVM toolchain
         run: |
           set -eu
-          # XNU is compiled by the selected Xcode's Apple clang (forced below).
+          # XNU is compiled by the selected Xcode's Apple clang (verified below).
           # This standalone LLVM 19.1.7 is only for EDK2's lld-link, llvm-lib
           # and llvm-rc plus the host llvm-objcopy/llvm-nm tools: Xcode does
           # not ship lld-link, and the macos-26 image's Homebrew llvm@20 is
@@ -225,49 +225,57 @@ jobs:
           dtc --version | head -1
           ipsw version | head -1
 
-      - name: Force Xcode toolchain
+      - name: Verify Xcode toolchain
         run: |
           set -eu
-          # Xcode's clang is the XNU compiler. Put the selected Xcode
-          # toolchain first on PATH and pin CC/CXX so a Homebrew clang cannot
-          # hijack a plain "clang" invocation.
+          # XNU resolves its compiler through xcrun (MakeInc.cmd uses
+          # XCRUN -sdk $(SDKROOT) -find clang), so DEVELOPER_DIR selects the
+          # Xcode compiler without overriding CC/CXX. Do not export CC/CXX or
+          # prepend the Xcode toolchain to PATH: its `cc` is a symlink to raw
+          # clang, which cannot find the macOS SDK headers and breaks EDK2
+          # BaseTools with "assert.h file not found" (run 51740068145).
           XCODE_DEV="${DEVELOPER_DIR:-$(xcode-select -p)}"
           TOOLCHAIN="$XCODE_DEV/Toolchains/XcodeDefault.xctoolchain/usr/bin"
           test -x "$TOOLCHAIN/clang"
           test -x "$TOOLCHAIN/clang++"
-          echo "$TOOLCHAIN" >> "$GITHUB_PATH"
-          CC_PATH="$(DEVELOPER_DIR="$XCODE_DEV" xcrun -find clang)"
-          CXX_PATH="$(DEVELOPER_DIR="$XCODE_DEV" xcrun -find clang++)"
+          XNU_CC="$(DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos -find clang)"
+          XNU_CXX="$(DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos -find clang++)"
           TOOLCHAIN_REAL="$(cd "$TOOLCHAIN" && pwd -P)"
-          CC_DIR_REAL="$(cd "$(dirname "$CC_PATH")" && pwd -P)"
-          CXX_DIR_REAL="$(cd "$(dirname "$CXX_PATH")" && pwd -P)"
-          [ "$CC_DIR_REAL" = "$TOOLCHAIN_REAL" ] || { echo "unexpected clang: $CC_PATH" >&2; exit 1; }
-          [ "$CXX_DIR_REAL" = "$TOOLCHAIN_REAL" ] || { echo "unexpected clang++: $CXX_PATH" >&2; exit 1; }
-          "$CC_PATH" --version | grep -q 'Apple clang' || {
-            echo "not Apple clang: $CC_PATH" >&2
+          XNU_CC_DIR_REAL="$(cd "$(dirname "$XNU_CC")" && pwd -P)"
+          XNU_CXX_DIR_REAL="$(cd "$(dirname "$XNU_CXX")" && pwd -P)"
+          [ "$XNU_CC_DIR_REAL" = "$TOOLCHAIN_REAL" ] || {
+            echo "unexpected XNU clang: $XNU_CC" >&2
             exit 1
           }
-          echo "CC=$CC_PATH" >> "$GITHUB_ENV"
-          echo "CXX=$CXX_PATH" >> "$GITHUB_ENV"
-          echo "Xcode toolchain: $TOOLCHAIN"
-          echo "CC=$CC_PATH"
-          echo "CXX=$CXX_PATH"
-          "$CC_PATH" --version | head -n 2
+          [ "$XNU_CXX_DIR_REAL" = "$TOOLCHAIN_REAL" ] || {
+            echo "unexpected XNU clang++: $XNU_CXX" >&2
+            exit 1
+          }
+          "$XNU_CC" --version | grep -q 'Apple clang' || {
+            echo "not Apple clang: $XNU_CC" >&2
+            exit 1
+          }
+          echo "XNU compiler: $XNU_CC"
+          "$XNU_CC" --version | head -n 2
 
-      - name: Verify Xcode toolchain
-        run: |
-          set -eu
-          echo "clang on PATH: $(command -v clang)"
-          echo "clang++ on PATH: $(command -v clang++)"
-          clang --version | head -n 2
-          clang --version | grep -q 'Apple clang' || {
+          # EDK2 BaseTools builds host tools with make's default CC. Require
+          # the system cc driver on PATH and check that it can see the macOS
+          # SDK headers before the long kernel build starts.
+          PATH_CLANG="$(command -v clang)"
+          echo "clang on PATH: $PATH_CLANG"
+          "$PATH_CLANG" --version | grep -q 'Apple clang' || {
             echo "clang on PATH is not Apple clang" >&2
             exit 1
           }
-          test -x "$CC"
-          test -x "$CXX"
-          echo "CC=$CC"
-          echo "CXX=$CXX"
+          HOST_CC="$(command -v cc)"
+          echo "Host cc: $HOST_CC"
+          [ "$HOST_CC" = "/usr/bin/cc" ] || {
+            echo "unexpected host cc: $HOST_CC (EDK2 BaseTools needs the macOS cc driver)" >&2
+            exit 1
+          }
+          printf '#include <assert.h>\n#include <stdio.h>\nint main(void){return 0;}\n' > "$RUNNER_TEMP/host-cc.c"
+          "$HOST_CC" -c "$RUNNER_TEMP/host-cc.c" -o "$RUNNER_TEMP/host-cc.o"
+          "$HOST_CC" --version | head -n 2
 
       - name: Platform seed
         id: seed
