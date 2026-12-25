@@ -35,7 +35,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: package-${{ github.ref }}
+  group: package-${{ github.ref }}-${{ inputs.runner || 'macos-15-intel' }}
   cancel-in-progress: false
 
 jobs:
