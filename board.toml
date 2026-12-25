@@ -200,13 +200,17 @@ board_id = 0x04
 config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ios.config"]
 
 [os_overrides."ios-27.2.1-24B156".kernel.prelink]
-# D83 24B156 kernelcache decompressed: 73,351,168 bytes, sha256 below.
-# The pin rejects the old iPhone18,2 donor (f6f31ac...) without a fallback.
-kernelcache_sha256 = "0e72702415481c9b9c7b0a8c4fffe440790cc8e00abf2ce3b47b71723d284d10"
-# D83 AMFI __TEXT_EXEC is 0xfffffff00918dff0..0xfffffff0091b9ff0. Its function
-# at +0xe850 calls 0xfffffff00919c088 and returns 0, the same wrapper as the
-# iPhone18,2 profile's 0xfffffe000927b430. See the E1 record in 13.
-early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffff00919c840"
+# The target identity above is D83, but the prelink donor stays the 24B156
+# iPhone18,2 kernelcache already used by the two successful diagnostic runs.
+# Pinned XnuPrelink (c9082c9) places native __DATA_CONST (0x138000) at the
+# collection __DATA_CONST start; the D83 24B156 collection has only 0x11b578
+# before its first retained segment. Run 51823060854 failed with that overlap.
+# Use the D83 donor only after a XnuPrelink change supports the placement; the
+# pin rejects every other donor without a silent fallback. See 13 §13.7.
+kernelcache_sha256 = "f6f31ac427bed2cdcf1353a6d84e3c2897354a86b2cc708f0e330a99be9a5939"
+# The retained donor's AMFI wrapper. D83's corresponding wrapper is recorded in
+# work/unixnu-e0/candidate-d83/early-security-init.json for when the donor moves.
+early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffe000927b430"
 extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--allow-missing"]
 
 [os_overrides."ios-27.2.1-24B156".root]
