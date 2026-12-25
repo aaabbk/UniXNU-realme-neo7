@@ -118,16 +118,25 @@ def main():
     reject(framebuffer, "K70U_UEFI_PSTORE_BEGIN", "FrameBufferSerialPortLib.c")
     reject(framebuffer, "PSTORE_BUFFER", "FrameBufferSerialPortLib.c")
 
-    # Android marker is the last pmsg write before the SMC and is cache-flushed.
+    # The Android kernel is copied while UEFI is still live. After
+    # ExitBootServices only the Android marker and its fence precede the SMC.
     require(android, "#include <Library/PstorePmsgLib.h>", "RealmeNeo7AndroidBoot.c")
     entry = android[android.index("RealmeNeo7AndroidBootEntry ("):]
+    copy_at = entry.index("CopyMem (")
     exit_at = entry.index("Status = ExitBootServicesForKernel (ImageHandle);")
     marker_at = entry.index("PstorePmsgAndroidBegin ();")
-    flush_at = entry.index("WriteBackInvalidateDataCacheRange", marker_at)
+    fence_at = entry.index("MemoryFence ();", marker_at)
     handoff_at = entry.index("AndroidHandoff (FdtAddress, ANDROID_LOAD_ADDRESS);")
-    if not (exit_at < marker_at < flush_at < handoff_at):
+    if not (copy_at < exit_at < marker_at < fence_at < handoff_at):
         raise SystemExit(
-            "AndroidBoot: marker/flush must follow ExitBootServices and precede AndroidHandoff"
+            "AndroidBoot: copy must precede ExitBootServices; marker/fence must "
+            "follow it and precede AndroidHandoff"
+        )
+    after_marker = entry[marker_at:handoff_at]
+    if "WriteBackInvalidateDataCacheRange" in after_marker:
+        raise SystemExit(
+            "AndroidBoot: do not run by-VA cache maintenance on uncached pmsg "
+            "after ExitBootServices"
         )
 
     # Logs reads pmsg only and splits it at the explicit boundaries.
