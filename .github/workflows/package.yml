@@ -337,6 +337,7 @@ jobs:
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/boot/boot.json
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/payload/payload.img
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.macho
+            UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/kernel/kernel.json
             UniXNU/out/realme-neo7/ipados-27.0.1-24A446/realme-neo7/package.manifest.json
 
       - name: Upload installation seed
