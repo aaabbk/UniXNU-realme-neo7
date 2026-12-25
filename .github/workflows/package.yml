@@ -15,7 +15,7 @@ on:
       runner:
         description: "GitHub macOS runner (macos-15-intel matches the YukinoXNU CI)"
         type: choice
-        options: ["macos-15-intel", "macos-26"]
+        options: ["macos-15-intel", "macos-26", "macos-26-intel"]
         default: "macos-15-intel"
       seed_run_id:
         description: "Run id whose linux-images-27 artifact carries the first-install Data seed"
