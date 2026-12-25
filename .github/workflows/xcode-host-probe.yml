@@ -1,0 +1,70 @@
+name: xcode-host-probe
+
+# Temporary probe for the macos-26-intel host compiler behavior.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    steps:
+      - name: Select Xcode
+        run: |
+          set -eu
+          LATEST="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          XCODE_DEV="${LATEST:+$LATEST/Contents/Developer}"
+          XCODE_DEV="${XCODE_DEV:-/Applications/Xcode.app/Contents/Developer}"
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+
+      - name: Probe host compilers
+        run: |
+          set -u
+          TOOLCHAIN="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          echo "Toolchain: $TOOLCHAIN"
+          echo "which cc: $(command -v cc || true)"
+          echo "which clang: $(command -v clang || true)"
+          echo "xcrun iphoneos clang: $(xcrun --sdk iphoneos -find clang)"
+          echo "xcrun macosx clang: $(xcrun --sdk macosx -find clang)"
+          for f in cc c++ clang clang++; do
+            if [ -e "$TOOLCHAIN/$f" ]; then
+              echo "toolchain $f: $(readlink "$TOOLCHAIN/$f" || echo regular)"
+            else
+              echo "toolchain $f: absent"
+            fi
+          done
+          printf '#include <assert.h>\n#include <stdio.h>\nint main(void){return 0;}\n' > "$RUNNER_TEMP/t.c"
+          check() {
+            label="$1"; shift
+            if "$@" -c "$RUNNER_TEMP/t.c" -o "$RUNNER_TEMP/t.o" 2>"$RUNNER_TEMP/t.err"; then
+              echo "$label: OK"
+            else
+              echo "$label: FAIL"
+              sed -n '1,4p' "$RUNNER_TEMP/t.err"
+            fi
+          }
+          check "/usr/bin/cc" /usr/bin/cc
+          check "/usr/bin/clang" /usr/bin/clang
+          check "xcode-clang-direct" "$TOOLCHAIN/clang"
+          check "xcode-path-cc" env PATH="$TOOLCHAIN:$PATH" cc
+          check "xcode-path-clang" env PATH="$TOOLCHAIN:$PATH" clang
+          "$TOOLCHAIN/clang" --version | head -n 2
+          /usr/bin/cc --version | head -n 2
+          mkdir -p "$RUNNER_TEMP/mk"
+          printf 'all:\n\t$(CC) -c %s -o %s\n' "$RUNNER_TEMP/t.c" "$RUNNER_TEMP/t.o" > "$RUNNER_TEMP/mk/Makefile"
+          if make -C "$RUNNER_TEMP/mk" >/dev/null 2>"$RUNNER_TEMP/mk.err"; then
+            echo "make default CC: OK"
+          else
+            echo "make default CC: FAIL"
+            sed -n '1,4p' "$RUNNER_TEMP/mk.err"
+          fi
+          if make -C "$RUNNER_TEMP/mk" CC="$TOOLCHAIN/clang" >/dev/null 2>"$RUNNER_TEMP/mk.err"; then
+            echo "make CC=xcode-clang: OK"
+          else
+            echo "make CC=xcode-clang: FAIL"
+            sed -n '1,4p' "$RUNNER_TEMP/mk.err"
+          fi
