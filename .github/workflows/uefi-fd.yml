@@ -19,8 +19,8 @@ concurrency:
 
 jobs:
   uefi-fd:
-    name: Build realme Neo7 UEFI FD (macOS 15 Intel)
-    runs-on: macos-15-intel
+    name: Build realme Neo7 UEFI FD (macOS 26 Intel)
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - name: Check out the device repository
@@ -58,8 +58,9 @@ jobs:
       - name: Install the prebuilt LLVM toolchain
         run: |
           set -eu
-          # Homebrew no longer ships bottles for macOS 15 Intel, so llvm/lld
-          # would compile from source. Use the official prebuilt X64 toolchain.
+          # Xcode does not ship lld-link/llvm-lib/llvm-rc. Use the official
+          # prebuilt X64 LLVM 19.1.7 toolchain for EDK2 and do not use the
+          # macos-26 image's Homebrew llvm@20.
           if [ ! -d "$RUNNER_TEMP/llvm" ]; then
             curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
               https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
