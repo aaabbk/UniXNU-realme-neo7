@@ -67,6 +67,12 @@ jobs:
           path: uefi-realme-neo7
           submodules: recursive
 
+      - name: Verify pmsg ownership contract
+        run: |
+          set -eu
+          python3 device/scripts/check-pmsg-contract.py --uefi uefi-realme-neo7
+          bash uefi-realme-neo7/Tests/PstorePmsgLibTest/run.sh
+
       - name: Apply UniXNU fixes for the realme Neo7
         run: |
           set -eu
