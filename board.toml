@@ -180,3 +180,63 @@ boot_partition_bytes = 67108864
 
 [package.defconfig]
 "ipados-27.0.1-24A446" = "realme-neo7_defconfig"
+
+# Target root and product identity confirmed by the owner on 2026-12-26:
+# iPhone16,1 (D83AP), iOS 27.2.1 / 24B156. The pinned OS profile is the
+# diting iPhone18,2 profile; every device, product, prelink donor and root
+# field below replaces that donor for this OS. Evidence and the acceptance
+# sequence are in 文档/YukinoXNU/13-UniXNU-XNU-CI.md and 14-XNU源码适配计划.md.
+[os_overrides."ios-27.2.1-24B156"]
+remove = ["kernel.prelink.regression_policy"]
+
+[os_overrides."ios-27.2.1-24B156".ipsw]
+url = "https://updates.cdn-apple.com/2026FallFCS/caafbe7c-285b-4772-a458-f0cef2f0b907/iPhone16,1_27.2.1_24B156_Restore.ipsw"
+product = "iPhone16,1"
+device_class = "d83ap"
+chip_id = 0x8130
+board_id = 0x04
+
+[os_overrides."ios-27.2.1-24B156".kernel]
+config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ios.config"]
+
+[os_overrides."ios-27.2.1-24B156".kernel.prelink]
+# D83 24B156 kernelcache decompressed: 73,351,168 bytes, sha256 below.
+# The pin rejects the old iPhone18,2 donor (f6f31ac...) without a fallback.
+kernelcache_sha256 = "0e72702415481c9b9c7b0a8c4fffe440790cc8e00abf2ce3b47b71723d284d10"
+# D83 AMFI __TEXT_EXEC is 0xfffffff00918dff0..0xfffffff0091b9ff0. Its function
+# at +0xe850 calls 0xfffffff00919c088 and returns 0, the same wrapper as the
+# iPhone18,2 profile's 0xfffffe000927b430. See the E1 record in 13.
+early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffff00919c840"
+extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--allow-missing"]
+
+[os_overrides."ios-27.2.1-24B156".root]
+os_volume_uuid = "67A26DB8-3EEB-461F-ADB1-98A968E4BA7F"
+systemos_volume_uuid = "A463D200-9507-4331-A640-2DA7B3CCF88C"
+
+[os_overrides."ios-27.2.1-24B156".adt.root.string]
+model = "iPhone16,1"
+target-type = "D83"
+compatible = "D83AP"
+
+[os_overrides."ios-27.2.1-24B156".adt.chosen.u32]
+board-id = 4
+
+[os_overrides."ios-27.2.1-24B156".adt.product.string]
+product-name = "iPhone 15 Pro"
+product-description = "iPhone 15 Pro"
+artwork-device-idiom = "phone"
+artwork-display-gamut = "P3"
+app-macho-architecture = "arm64e"
+partition-style = "iOS"
+
+[os_overrides."ios-27.2.1-24B156".adt.product.u32]
+artwork-device-subtype = 2556
+artwork-scale-factor = 3
+thin-bezel = 1
+oled-display = 1
+dictation = 1
+offline-dictation = 1
+
+[os_overrides."ios-27.2.1-24B156".payload.adt]
+chip_id = "8130"
+root_match_volume_uuid = "67A26DB8-3EEB-461F-ADB1-98A968E4BA7F"
