@@ -1183,6 +1183,66 @@
       "clients": {
         "com.apple.driver.AppleARMPlatform": 1
       }
+    },
+    {
+      "original": "0xfffffe000ace5cc8",
+      "native_symbol": "_vm_map_copy_discard",
+      "evidence": "24B156 body (680 B) is checked-shape equal to the reviewed 24A446 identity 0xfffffe000ac944cc (_vm_map_copy_discard) except two data-offset words, and both carry the vm_map.c panic string 'Invalid vm_map_copy_t sz:%lld, ofst:%lld' (vm_map.c vm_map_copy_discard, source line 9166/10520); native _vm_map_copy_discard carries the same string and role.",
+      "original_size": 680,
+      "original_sha256": "3bc338689b71e1f749f2dc62ca31af210790635556fb34ebc77ffb8f487f61e2",
+      "clients": {
+        "com.apple.driver.AppleMobileFileIntegrity": 1
+      }
+    },
+    {
+      "original": "0xfffffe000ada0af4",
+      "native_symbol": "_ml_arm_sleep",
+      "evidence": "24B156 body (352 B) is checked-shape equal to the reviewed 24A446 identity 0xfffffe000ad4daf8 (_ml_arm_sleep) except one data word; both open with movz w20,#0x5553; movk w20,#0x5053 and follow the 12377 source ml_arm_sleep (cpu_data_ptr/BootCpuData, sleep token, wake_abstime).",
+      "original_size": 352,
+      "original_sha256": "81b3773782a0a7fc1a7c2b6dfd80c43ab2510eea319c99fbbb0bc5c6f19a17d0",
+      "clients": {
+        "com.apple.driver.AppleARMPlatform": 1
+      }
+    },
+    {
+      "original": "0xfffffe000ae4592c",
+      "native_symbol": "_cp_os_version",
+      "evidence": "24B156 body (192 B) is checked-shape equal to the reviewed 24A446 identity 0xfffffe000adf25e0 (_cp_os_version) except two data-offset words; same decimal version parsing loop as the 12377 source cp_os_version.",
+      "original_size": 192,
+      "original_sha256": "f590721657c672b3f7f4e0111fe081f075a1c2c43ae2c7f1bfefbb074f94bcd4",
+      "clients": {
+        "com.apple.filesystems.apfs": 1
+      }
+    },
+    {
+      "original": "0xfffffe000b0fd0b8",
+      "native_symbol": "_ktriage_record",
+      "evidence": "24B156 body (420 B) is checked-shape equal to the reviewed 24A446 identity 0xfffffe000b0a7794 (_ktriage_record) except one data-offset word; same prologue and thread/triage layout as the 12377 source ktriage_record.",
+      "original_size": 420,
+      "original_sha256": "da6c588d5c423a409da30b830fd8ca70ab14533b9c7943e384f07cf2d030c8b3",
+      "clients": {
+        "com.apple.filesystems.apfs": 1
+      }
+    },
+    {
+      "original": "0xfffffe000b48b734",
+      "native_symbol": "_pmap_claim_reserved_ppl_page",
+      "evidence": "The body's __FUNCTION__ panic message names pmap_claim_reserved_ppl_page ('pmap.c', '%s: function not supported in this environment'), matching the 12377 source pmap.c fallback at line 12846; native symbol _pmap_claim_reserved_ppl_page exists (non-panic build).",
+      "original_size": 56,
+      "original_sha256": "bea5448c163bc3f3b8b479977441ba6d643653029f012e359d3aa53357236035",
+      "clients": {
+        "com.apple.kec.corecrypto": 1
+      }
+    },
+    {
+      "original": "0xfffffe000b48b76c",
+      "native_symbol": "_pmap_free_reserved_ppl_page",
+      "evidence": "The body's __FUNCTION__ panic message names pmap_free_reserved_ppl_page ('pmap.c', '%s: function not supported in this environment'), matching the 12377 source pmap.c fallback at line 12852; native symbol _pmap_free_reserved_ppl_page exists (non-panic build).",
+      "original_size": 56,
+      "original_sha256": "bd8f681e287abede9135f255e19919334d5d89a6ccfa71519b0aebf24f372b95",
+      "clients": {
+        "com.apple.kec.corecrypto": 1
+      }
     }
   ]
 }
