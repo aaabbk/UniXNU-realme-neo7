@@ -215,7 +215,7 @@ constexpr uint64_t kXnuLastLba = 124891127ULL;
 bool gUnixnuVerified = false;
 uint64_t gUnixnuDataFirstLba = 0;   // rothko Data store hook; unused on realme
 uint64_t gUnixnuDataBlocks = 0;
-constexpr char kCryptexVolumeUUID[] = "A463D200-9507-4331-A640-2DA7B3CCF88C";
+[[maybe_unused]] constexpr char kCryptexVolumeUUID[] = "A463D200-9507-4331-A640-2DA7B3CCF88C";
 [[maybe_unused]] constexpr uint64_t kSuperWindowBytes = 0x220000000ULL;
 
 // UPIU / UTP constants (spec §4.2..§4.4, §4.8).
