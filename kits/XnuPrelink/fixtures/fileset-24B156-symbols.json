@@ -1243,6 +1243,18 @@
       "clients": {
         "com.apple.kec.corecrypto": 1
       }
+    },
+    {
+      "original": "0xfffffe000adabf04",
+      "native_symbol": "_ml_get_max_cpu_number",
+      "evidence": "16 B body is adrp; ldr w0,[global]; ret, the same checked shape as native _ml_get_max_cpu_number (0xfffffff007537e54, also 16 B, same global read). Donor _ml_arm_sleep (bound, 0xfffffe000ada0af4) reads the same global 0x7e8d000+0x260 and tests bit 31; native _ml_arm_sleep calls _ml_get_max_cpu_number and tests bit 31 of its return, so the donor getter is the inlined/outlined ml_get_max_cpu_number.",
+      "original_size": 16,
+      "original_sha256": "1cb2915383431d59bc31fc5ecf8381eec70860784b17f41e1dac2a8bd32bb17f",
+      "clients": {
+        "com.apple.driver.AppleARMPlatform": 1,
+        "com.apple.driver.AppleARMWatchdogTimer": 1,
+        "com.apple.filesystems.apfs": 1
+      }
     }
   ]
 }
