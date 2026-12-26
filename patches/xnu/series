@@ -12,3 +12,8 @@ sheng-platform-power.patch
 # reviewed 24A446 fixture binds the original AMFI PAGE_SHIFT_CONST GOT slot to
 # that symbol; reviewed sites are not covered by --allow-missing.
 kernel-stack-shift.patch
+# native-mtk-ufs-personality.patch registers NativeMtkUfs on IOResources
+# (IOResourceMatch IOBSD, score 1000).  The class is force-loaded by
+# CONFIG_XNU_EXTRA_LD_ARCHIVES; the read-only OS-only behaviour is in
+# drivers/NativeMtkUfs (see 文档/YukinoXNU/16-P3只读根主机审计.md).
+native-mtk-ufs-personality.patch

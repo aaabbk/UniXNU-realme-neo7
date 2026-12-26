@@ -1,0 +1,19 @@
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -88,4 +88,15 @@
+     "     'IOProbeScore'    = 500:32;"
+     "   }"
+ #endif
++    /* realme P3: NativeMtkUfs (read-only OS window) is force-loaded by
++       CONFIG_XNU_EXTRA_LD_ARCHIVES.  UniXNU 484b8a6 has no XNU_NATIVE_MTKUFS
++       switch and the ShengUfs XNU_NATIVE_UFS switch is not used on this board,
++       so the personality is unconditional in the realme patch series. */
++    "   ,{"
++    "     'IOClass'         = NativeMtkUfs;"
++    "     'IOMatchCategory' = NativeMtkUfs;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOResourceMatch' = IOBSD;"
++    "     'IOProbeScore'    = 1000:32;"
++    "   }"
+     ")";

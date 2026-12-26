@@ -26,7 +26,10 @@ CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
 # No display, input or GPU transport in the first bring-up list.
 CONFIG_XNU_NATIVE_LEGACY_DISPLAY=n
 CONFIG_XNU_NATIVE_ADRENO=n
-# Storage is added in M4 (NativeMtkUfs).
+# Storage: read-only OS window via NativeMtkUfs (P3).  CONFIG_XNU_NATIVE_UFS is
+# the ShengUfs switch in UniXNU 484b8a6 (it requires build/sheng-ufs/libShengUfs.a
+# and wires NativeUfs personalities), so it stays unset; the driver is
+# force-loaded here and registered by patches/xnu/native-mtk-ufs-personality.patch.
 # CONFIG_XNU_NATIVE_UFS is not set
 # Optional platform hooks used by ArmCpu when their board providers are absent.
-CONFIG_XNU_EXTRA_LD_ARCHIVES="{tree}/build/link-stubs/libLinkStubs.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/native-mtk-ufs/libNativeMtkUfs.a {tree}/build/link-stubs/libLinkStubs.a"
