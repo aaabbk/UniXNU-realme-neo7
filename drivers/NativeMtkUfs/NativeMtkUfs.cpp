@@ -213,8 +213,6 @@ uint64_t kCryptexWindowBlocks = 0;
 constexpr uint64_t kXnuFirstLba = 102871040ULL;
 constexpr uint64_t kXnuLastLba = 124891127ULL;
 bool gUnixnuVerified = false;
-uint64_t gUnixnuDataFirstLba = 0;   // rothko Data store hook; unused on realme
-uint64_t gUnixnuDataBlocks = 0;
 [[maybe_unused]] constexpr char kCryptexVolumeUUID[] = "A463D200-9507-4331-A640-2DA7B3CCF88C";
 [[maybe_unused]] constexpr uint64_t kSuperWindowBytes = 0x220000000ULL;
 
@@ -689,7 +687,6 @@ namespace {
 
 NativeMtkUfs *gBlockMedia;
 [[maybe_unused]] NativeMtkUfs *gCryptexMedia;
-bool gCryptexPublished = false;
 // Both published windows share one UTP tag and one bounce buffer, so all
 // device reads are serialized through this lock.
 IOLock *gUtpGate = nullptr;
@@ -700,7 +697,6 @@ IOLock *gUtpGate = nullptr;
 volatile uint64_t gUtpGateOwner = 0;        /* thread id inside the gate */
 volatile uint64_t gUtpGateSince = 0;        /* mach_absolute_time at acquire */
 volatile uint32_t gLogWritePending = 0;     /* writer wants the gate now */
-char gLogNote[96] = {0};
 
 /* fb146 read insurance: every media chunk is re-read and compared; a block
  * that disagrees gets a third read and majority vote.  The observed failure
@@ -781,14 +777,8 @@ static void utpGateUnlockTracked(void)
 // manifest (expdb is the stock AEE partition there and is never written).
 // Zero blocks means no log window: native_ufs_log_open() refuses.
 uint64_t kLogWindowFirstLba = 0;
-uint64_t kLogWindowBlocks = 0;
 uint64_t kLogWindowLastLba = 0;
 
-uint64_t gLogFirstLba = 0;
-uint64_t gLogBlocks = 0;
-bool gLogOpen = false;
-volatile uint32_t native_mtkufs_log_open_attempts = 0;
-volatile uint32_t native_mtkufs_log_writes = 0;
 volatile uint32_t native_mtkufs_log_errors = 0;
 const OSMetaClass *gBlockMediaMeta;
 uintptr_t gBlockMediaDispatch[190];
