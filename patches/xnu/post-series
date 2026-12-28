@@ -9,3 +9,7 @@ realme-neo7-console-display.patch
 # Persistent XNU boot log on the xnu partition SHNGROOT "Log" region:
 # NativeMtkUfs native_ufs_log_* window + console/msgbuf/panic writer.
 realme-neo7-bootlog-logblock.patch
+
+# Early IRQ fix: clear firmware GIC Group 1 enable before fiq_context_init,
+# guard sleh_irq's NULL interrupt_handler, and log handler installation.
+realme-neo7-early-irq-gic-handoff.patch

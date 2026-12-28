@@ -1,0 +1,93 @@
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index c420998..80c8175 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -70,6 +70,35 @@
+ #include <arm/rtclock.h>
+ #include <vm/vm_map.h>
+ 
++/*
++ * Realme Neo7 (MT6989) GIC hand-off quiesce.
++ *
++ * DarwinBoot enters XNU without running ExitBootServices, so the firmware's
++ * GIC Group 1 enable (ICC_IGRPEN1_EL1) and timer PPIs stay live.  XNU then
++ * enables CNTV in fiq_context_init() and unmask IRQs at the first spllo(),
++ * before IOKit matching starts ArmCpu and installs cpu_data->interrupt_handler.
++ * The pending timer PPI (27) then faults at sleh_irq with a NULL handler.
++ * Clear Group 1 signalling here while the console is still on; ArmCpu only
++ * re-enables ICC_IGRPEN1_EL1 in enableGic() after its handler is installed.
++ */
++static void
++realme_neo7_gic_handoff_quiesce(void)
++{
++	uint64_t sre = 0, igrpen1 = 0, hppir1 = 0;
++
++	__asm__ volatile ("mrs %0, S3_0_C12_C12_5" : "=r"(sre));
++	if ((sre & 1ULL) == 0) {
++		kprintf("realme-neo7-irq: ICC_SRE_EL1.SRE=0, GIC handoff quiesce skipped\n");
++		return;
++	}
++	__asm__ volatile ("mrs %0, S3_0_C12_C12_7" : "=r"(igrpen1));
++	__asm__ volatile ("mrs %0, S3_0_C12_C12_2" : "=r"(hppir1));
++	__asm__ volatile ("msr S3_0_C12_C12_7, xzr\n\tisb" ::: "memory");
++	kprintf("realme-neo7-irq: GIC handoff IGRPEN1=0x%llx HPPIR1=0x%llx -> cleared; ArmCpu re-enables after handler\n",
++	    (unsigned long long)igrpen1, (unsigned long long)hppir1);
++}
++
++
+ #include <libkern/kernel_mach_header.h>
+ #include <libkern/stack_protector.h>
+ #include <libkern/section_keywords.h>
+@@ -680,6 +709,8 @@ arm_init(
+ #endif /* KPERF */
+ 
+ 	PE_init_cpu();
++	/* Clear firmware Group 1 GIC enable before CNTV is enabled; ArmCpu re-enables it. */
++	realme_neo7_gic_handoff_quiesce();
+ #if __arm64__
+ 	apt_msg_init();
+ 	apt_msg_init_cpu();
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 4ad3063..c1dba99 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -982,6 +982,10 @@ ml_install_interrupt_handler(
+ 	cpu_data_ptr->interrupt_handler = handler;
+ 	cpu_data_ptr->interrupt_refCon = refCon;
+ 
++	kprintf("realme-neo7-irq: handler installed cpu=%u source=%d handler=0x%lx\n",
++	    (unsigned int)cpu_data_ptr->cpu_number, source,
++	    (unsigned long)(uintptr_t)handler);
++
+ 	(void) ml_set_interrupts_enabled(current_state);
+ }
+ 
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index d6fff49..a3b20c9 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -3017,6 +3017,24 @@ sleh_irq(arm_saved_state_t *state)
+ #if USE_APPLEARMSMP
+ 	PE_handle_ext_interrupt();
+ #else
++	/*
++	 * Realme Neo7: no IRQ may be taken before the platform interrupt provider
++	 * (ArmCpu) installs its handler. Turn a NULL branch (which otherwise
++	 * faults on the PAC-checked blraa) into an explicit panic that names the
++	 * pending interrupt and GIC state.
++	 */
++	if (__improbable(cdp->interrupt_handler == NULL)) {
++		uint64_t sre = 0, igrpen1 = 0, hppir1 = 0, cntv_ctl = 0;
++		__asm__ volatile ("mrs %0, S3_0_C12_C12_5" : "=r"(sre));
++		if ((sre & 1ULL) != 0) {
++			__asm__ volatile ("mrs %0, S3_0_C12_C12_7" : "=r"(igrpen1));
++		}
++		__asm__ volatile ("mrs %0, S3_0_C12_C12_2" : "=r"(hppir1));
++		__asm__ volatile ("mrs %0, cntv_ctl_el0" : "=r"(cntv_ctl));
++		panic("sleh_irq: IRQ before interrupt_handler installed (hppir1=0x%llx igrpen1=0x%llx sre=0x%llx cntv_ctl=0x%llx)",
++		    (unsigned long long)hppir1, (unsigned long long)igrpen1,
++		    (unsigned long long)sre, (unsigned long long)cntv_ctl);
++	}
+ 	/* Run the registered interrupt handler. */
+ 	cdp->interrupt_handler(cdp->interrupt_target,
+ 	    cdp->interrupt_refCon,
