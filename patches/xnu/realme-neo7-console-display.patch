@@ -1,3 +1,17 @@
+diff --git a/osfmk/console/Makefile b/osfmk/console/Makefile
+index 59e0027..18ffb5f 100644
+--- a/osfmk/console/Makefile
++++ b/osfmk/console/Makefile
+@@ -10,7 +10,8 @@ DATAFILES =
+ 
+ PRIVATE_DATAFILES = \
+ 	video_console.h \
+-	serial_protos.h
++	serial_protos.h \
++	realme_neo7_display.h
+ 
+ INSTALL_SF_MI_LCL_LIST = ${PRIVATE_DATAFILES}
+ 
 diff --git a/osfmk/conf/files b/osfmk/conf/files
 index 75bbfc1..ea9cb7e 100644
 --- a/osfmk/conf/files
