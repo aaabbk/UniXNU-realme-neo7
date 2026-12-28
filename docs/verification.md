@@ -1,5 +1,28 @@
 # Verification record
 
+**State (2026-12-28, pending CI/device test):** the device repository carries three
+post-OS XNU patches for the realme Neo7 UniXNU route:
+
+- `realme-neo7-console-display.patch` (commit `3e24d2f`): early
+  `PE_create_console()` video-console acquire, static BSS glyph grid, inherited
+  MT6989 CMD-mode DSI present with L0->L1 mirror and watchdog pet.
+- `realme-neo7-bootlog-logblock.patch` (commit `e117ed3`): `NativeMtkUfs`
+  validates the SHNGROOT manifest `Log` region (32 MiB at partition block
+  16,777,472; absolute LBA 119,648,512), allows only that window to be written,
+  exports `native_ufs_log_open/write/sync/panic`, and a kernel writer stores
+  `SHLOG001` v5 header/message-ring/text slots/panic state 5. Decode with
+  `scripts/read-xnu-bootlog.py`.
+- `realme-neo7-early-irq-gic-handoff.patch` (commit `5364d1f`): clears firmware
+  `ICC_IGRPEN1_EL1` after `PE_init_cpu()` before `fiq_context_init(TRUE)`,
+  guards `sleh_irq()` against a NULL `interrupt_handler` with an explicit panic
+  that prints HPPIR1/IGRPEN1/SRE/CNTV_CTL, and logs handler installation.
+
+All three patches apply cleanly on a local replay of the full arch/device/OS
+patch series; the bootlog module was exercised with a host harness and decoded
+by both `read-sheng-log.py` and `scripts/read-xnu-bootlog.py`. No new CI run or
+hardware boot result is claimed in this section yet.
+
+
 **State (2026-12-25):** macOS 26-intel package run `51776884073` completed the v8 image from
 device `7e2b4baf9b762c2711167d5b263d791964507a9b` and UEFI
 `e52c6dd3b3a9c347f7d034f13919090535042df6`. The v8 UEFI change moves the Android kernel copy
