@@ -29,7 +29,7 @@ new file mode 100644
 index 0000000..ff7b110
 --- /dev/null
 +++ b/osfmk/console/realme_neo7_display.c
-@@ -0,0 +1,761 @@
+@@ -0,0 +1,774 @@
 +/*
 + * Realme Neo7 (RMX5060 / MT6989) inherited cmd-mode DSI boot console.
 + *
@@ -71,6 +71,9 @@ index 0000000..ff7b110
 +#define NEO7_WDT_SIZE            0x100U
 +#define NEO7_WDT_RESTART         0x08U
 +#define NEO7_WDT_KEY             0x1971U
++
++#define NEO7_FRAMEBUFFER_BASE    0xfd72f000ULL
++#define NEO7_FRAMEBUFFER_SIZE    0x28d0000ULL
 +
 +struct neo7_fb {
 +	uint64_t base;
@@ -593,18 +596,28 @@ index 0000000..ff7b110
 +	neo7_mirror_state = -1;
 +	neo7_mirror_pixels = 0;
 +	neo7_mirror_bytes = 0;
-+	/* Accept the companion layer only inside the reservation the console
-+	 * already mapped. An address outside it is a different pipe.
++	/* /yukino-framebuffer may describe only the selected layer. Keep the
++	 * companion inside the board framebuffer reservation and map it
++	 * separately: the L0/L1 addresses may lie on either side of it.
 +	 */
-+	if (!phys || phys == fb->base || phys < fb->base ||
-+	    bytes > fb->size || phys - fb->base > fb->size - bytes) {
++	if (fb->base < NEO7_FRAMEBUFFER_BASE ||
++	    fb->size > NEO7_FRAMEBUFFER_SIZE ||
++	    fb->base - NEO7_FRAMEBUFFER_BASE > NEO7_FRAMEBUFFER_SIZE - fb->size ||
++	    !phys || !bytes || phys == fb->base ||
++	    bytes > NEO7_FRAMEBUFFER_SIZE || phys < NEO7_FRAMEBUFFER_BASE ||
++	    phys - NEO7_FRAMEBUFFER_BASE > NEO7_FRAMEBUFFER_SIZE - bytes ||
++	    (phys < fb->base + bytes && fb->base < phys + bytes)) {
 +		return;
 +	}
 +	if (!vinfo.v_baseaddr || vinfo.v_physaddr != fb->base ||
 +	    bytes > (uint64_t)vinfo.v_rowbytes * vinfo.v_height || bytes > 0xffffffffULL) {
 +		return;
 +	}
-+	neo7_mirror_pixels = (volatile unsigned char *)(uintptr_t)(vinfo.v_baseaddr + (phys - fb->base));
++	neo7_mirror_pixels = (volatile unsigned char *)ml_io_map_wcomb(
++	    (vm_offset_t)phys, (vm_size_t)bytes);
++	if (!neo7_mirror_pixels) {
++		return;
++	}
 +	neo7_mirror_bytes = (uint32_t)bytes;
 +	neo7_mirror_state = 1;
 +}
@@ -823,8 +836,8 @@ index 648cb70..4025006 100644
 + * gc_buffer_size at zero and gc_paint_char() would refuse every cell. Give the
 + * early console a BSS grid instead; it is never passed to kfree_data().
 + */
-+#define REALME_EARLY_VC_COLUMNS 128
-+#define REALME_EARLY_VC_ROWS    128
++#define REALME_EARLY_VC_COLUMNS 160
++#define REALME_EARLY_VC_ROWS    176
 +static unsigned char realme_early_attributes[REALME_EARLY_VC_COLUMNS * REALME_EARLY_VC_ROWS];
 +static unsigned char realme_early_characters[REALME_EARLY_VC_COLUMNS * REALME_EARLY_VC_ROWS];
 +static unsigned char realme_early_colorcodes[REALME_EARLY_VC_COLUMNS * REALME_EARLY_VC_ROWS];
@@ -894,22 +907,25 @@ index 648cb70..4025006 100644
  		}
  
  		VCPUTC_LOCK_LOCK();
-@@ -1236,6 +1288,15 @@ vcputc_options(char c, __unused bool poll)
+@@ -1236,9 +1288,18 @@ vcputc_options(char c, __unused bool poll)
  			gc_hide_cursor(gc_x, gc_y);
  			gc_putchar(c);
  			gc_show_cursor(gc_x, gc_y);
-+			/*
-+			 * A command-mode panel needs a submission before its pixels
-+			 * reach the glass. Submit on every completed line during
-+			 * bring-up so the screen tracks the console up to the last
-+			 * line before a hang or panic.
-+			 */
-+			if (c == '\n') {
-+				(void)realme_neo7_display_present();
-+			}
  		}
  #if SCHED_HYGIENE_DEBUG
  		abandon_preemption_disable_measurement();
+ #endif /* SCHED_HYGIENE_DEBUG */
+ 		VCPUTC_LOCK_UNLOCK();
++		/*
++		 * Submit each completed line, but only after releasing
++		 * VCPUTC_LOCK: present() may access MMIO and fault, and panic
++		 * output must not re-enter a held video lock. The atomic busy
++		 * flag still serializes pushes.
++		 */
++		if (c == '\n') {
++			(void)realme_neo7_display_present();
++		}
+ 	}
 diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
 index db1c4a0..3d329a0 100644
 --- a/pexpert/arm/pe_init.c
