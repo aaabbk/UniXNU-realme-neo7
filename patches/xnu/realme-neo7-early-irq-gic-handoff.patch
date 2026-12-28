@@ -1,10 +1,18 @@
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index c420998..80c8175 100644
+index c420998..7ac4288 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -70,6 +70,35 @@
+@@ -70,6 +70,7 @@
  #include <arm/rtclock.h>
  #include <vm/vm_map.h>
+ 
++
+ #include <libkern/kernel_mach_header.h>
+ #include <libkern/stack_protector.h>
+ #include <libkern/section_keywords.h>
+@@ -92,6 +93,35 @@
+ #include <IOKit/IOPlatformExpert.h>
+ #endif /* HIBERNATION */
  
 +/*
 + * Realme Neo7 (MT6989) GIC hand-off quiesce.
@@ -35,10 +43,10 @@ index c420998..80c8175 100644
 +}
 +
 +
- #include <libkern/kernel_mach_header.h>
- #include <libkern/stack_protector.h>
- #include <libkern/section_keywords.h>
-@@ -680,6 +709,8 @@ arm_init(
+ extern void     patch_low_glo(void);
+ extern int      serial_init(void);
+ extern void sleep_token_buffer_init(void);
+@@ -680,6 +710,8 @@ arm_init(
  #endif /* KPERF */
  
  	PE_init_cpu();
