@@ -1,0 +1,948 @@
+diff --git a/osfmk/conf/files b/osfmk/conf/files
+index 75bbfc1..ea9cb7e 100644
+--- a/osfmk/conf/files
++++ b/osfmk/conf/files
+@@ -367,6 +367,7 @@ osfmk/console/serial_general.c	standard
+ osfmk/console/serial_console.c	optional	serial_console
+ osfmk/console/video_scroll.c	optional	video_console
+ osfmk/console/video_console.c	optional	video_console
++osfmk/console/realme_neo7_display.c	optional	video_console
+ 
+ osfmk/kern/telemetry.c			optional config_telemetry
+ osfmk/kern/trap_telemetry.c		optional config_telemetry
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+new file mode 100644
+index 0000000..ff7b110
+--- /dev/null
++++ b/osfmk/console/realme_neo7_display.c
+@@ -0,0 +1,761 @@
++/*
++ * Realme Neo7 (RMX5060 / MT6989) inherited cmd-mode DSI boot console.
++ *
++ * XNU's video console draws into the framebuffer mapped by initialize_screen(),
++ * but this panel only shows a new frame after the loader's OVL/DSI single-frame
++ * sequence is submitted again, and the second OVL layer must carry the same
++ * picture or it keeps hiding the console with the loader's last frame.
++ *
++ * Everything here adopts the scanout the loader left running: no clock, DSC,
++ * PHY, panel power or backlight register is written. The display registers are
++ * the seven 0x1000-byte windows published by the loader's /yukino-framebuffer
++ * display-reg property; capture is read-only, present re-arms the existing
++ * MT6989 single-frame mutex and DSI command path, and failure leaves output
++ * untouched.
++ */
++#include <stdint.h>
++#include <stddef.h>
++#include <pexpert/pexpert.h>
++#include <pexpert/device_tree.h>
++#include <machine/machine_routines.h>
++#include <console/video_console.h>
++#include <console/realme_neo7_display.h>
++
++extern struct vc_info vinfo;
++
++#define NEO7_BANK_COUNT          7
++#define NEO7_BANK_SIZE           0x1000U
++#define NEO7_RESERVED_WINDOW_ID  6
++
++#define NEO7_PIXEL_XRGB8888      1
++#define NEO7_PIXEL_ARGB8888      2
++#define NEO7_PIXEL_XBGR8888      3
++#define NEO7_PIXEL_ABGR8888      4
++#define NEO7_PIXEL_RGB565        5
++#define NEO7_PIXEL_RGBA8888      6
++#define NEO7_PIXEL_BGRA8888      7
++
++#define NEO7_WDT_BASE            0x1c00b000ULL
++#define NEO7_WDT_SIZE            0x100U
++#define NEO7_WDT_RESTART         0x08U
++#define NEO7_WDT_KEY             0x1971U
++
++struct neo7_fb {
++	uint64_t base;
++	uint64_t size;
++	uint32_t width;
++	uint32_t height;
++	uint32_t stride;
++	uint32_t format;
++};
++
++struct neo7_range {
++	uint64_t base;
++	uint64_t size;
++};
++
++struct neo7_view {
++	volatile uint32_t *ovl;
++	volatile uint32_t *dsi;
++	volatile uint32_t *mutex;
++	volatile uint32_t *ovl_mutex;
++	volatile uint32_t *side_mutex;
++	volatile uint32_t *side_ovl_mutex;
++	volatile uint32_t *side_ovl;
++};
++
++enum neo7_refusal {
++	NEO7_DISPLAY_ACCEPTED,
++	NEO7_DISPLAY_OVL_OFF,
++	NEO7_DISPLAY_LAYERS,
++	NEO7_DISPLAY_EXT_LAYERS,
++	NEO7_DISPLAY_DSI_OFF,
++	NEO7_DISPLAY_DSI_MODE,
++	NEO7_DISPLAY_LAYOUT,
++	NEO7_DISPLAY_FORMAT,
++	NEO7_DISPLAY_BOUNDS,
++	NEO7_DISPLAY_MUTEX,
++	NEO7_DISPLAY_CHANGED,
++	NEO7_DISPLAY_BUSY,
++	NEO7_DISPLAY_START_MODE,
++	NEO7_DISPLAY_FRAME_UNCONFIRMED,
++};
++
++struct neo7_scanout {
++	struct neo7_view view;
++	struct neo7_fb framebuffer;
++	struct neo7_fb companion;
++	struct neo7_fb canvas;
++	struct neo7_range reservation;
++	uint32_t canvas_valid;
++	uint32_t companion_layer;
++	uint32_t raw[28];
++	uint32_t layer;
++	uint32_t mutex_id;
++	uint32_t irq_before;
++	uint32_t irq_after;
++	uint32_t side_active;
++	uint32_t mutex_mod[4][2];
++	uint32_t mutex_sof[4];
++	uint32_t mutex_cfg[4];
++	enum neo7_refusal refusal;
++	int valid;
++};
++
++enum neo7_present_flag {
++	NEO7_PRESENT_MUTEX         = 1,
++	NEO7_PRESENT_TRIGGER_MODE  = 2,
++	NEO7_PRESENT_STAGE2        = 4,
++	NEO7_PRESENT_REVALIDATE    = 8,
++	NEO7_PRESENT_ALL           = NEO7_PRESENT_MUTEX | NEO7_PRESENT_TRIGGER_MODE |
++	                             NEO7_PRESENT_STAGE2,
++};
++
++static struct neo7_view neo7_view;
++static struct neo7_scanout neo7_scanout;
++static volatile unsigned char *neo7_mirror_pixels;
++static uint32_t neo7_mirror_bytes;
++static int neo7_mirror_state;          /* 0 = not probed, 1 = mirroring, -1 = disabled */
++static volatile int neo7_present_busy;
++static int neo7_init_state;            /* 0 = not attempted, 1 = ready, negative = error */
++static volatile void *neo7_wdt_mapping;
++static int neo7_wdt_failed;
++
++static void
++neo7_zero(void *p, size_t n)
++{
++	volatile unsigned char *b = (volatile unsigned char *)p;
++	while (n--) {
++		*b++ = 0;
++	}
++}
++
++static void
++neo7_copy(void *dst, const void *src, size_t n)
++{
++	unsigned char *d = (unsigned char *)dst;
++	const unsigned char *s = (const unsigned char *)src;
++	while (n--) {
++		*d++ = *s++;
++	}
++}
++
++static uint32_t
++neo7_read32(volatile uint32_t *base, uint32_t offset)
++{
++	return base[offset / 4];
++}
++
++static void
++neo7_write32(volatile uint32_t *base, uint32_t offset, uint32_t value)
++{
++	base[offset / 4] = value;
++}
++
++static void
++neo7_barrier(void)
++{
++#if defined(__aarch64__)
++	__asm__ volatile ("dsb sy" ::: "memory");
++#else
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++#endif
++}
++
++static int
++neo7_refuse(struct neo7_scanout *s, enum neo7_refusal reason)
++{
++	if (s) {
++		s->refusal = reason;
++	}
++	return reason == NEO7_DISPLAY_BUSY ? -4 :
++	       reason == NEO7_DISPLAY_FRAME_UNCONFIRMED ? -5 : -3;
++}
++
++static int
++neo7_range_contains(const struct neo7_range *outer, const struct neo7_range *inner)
++{
++	return outer && inner && outer->size && inner->size &&
++	       outer->size <= ~(uint64_t)0 - outer->base &&
++	       inner->size <= ~(uint64_t)0 - inner->base &&
++	       inner->base >= outer->base && inner->size <= outer->size &&
++	       inner->base - outer->base <= outer->size - inner->size;
++}
++
++static int
++neo7_fb_validate(const struct neo7_fb *fb)
++{
++	if (!fb || fb->format < NEO7_PIXEL_XRGB8888 || fb->format > NEO7_PIXEL_BGRA8888 ||
++	    !fb->base || !fb->size || fb->size > ~(uint64_t)0 - fb->base ||
++	    fb->width < 8 || fb->height < 16 || fb->width > 8192 || fb->height > 8192 ||
++	    fb->stride > 1024 * 1024 || fb->size > 256ULL * 1024 * 1024 ||
++	    fb->format == NEO7_PIXEL_RGB565 ||
++	    fb->stride < fb->width * 4U || (uint64_t)fb->stride * fb->height > fb->size) {
++		return -1;
++	}
++	return 0;
++}
++
++static enum neo7_refusal
++neo7_capture_plane(volatile uint32_t *ovl, const struct neo7_range *reserved,
++    uint32_t *r, struct neo7_fb *framebuffer, uint32_t *selected_layer)
++{
++	r[0] = neo7_read32(ovl, 0x0c);
++	r[1] = neo7_read32(ovl, 0x2c);
++	r[2] = neo7_read32(ovl, 0x24);
++	r[3] = neo7_read32(ovl, 0x20);
++	r[4] = neo7_read32(ovl, 0x324);
++	if (!(r[0] & 1)) {
++		return NEO7_DISPLAY_OVL_OFF;
++	}
++	if (!(r[1] & 3) || (r[1] & 0x1fc)) {
++		return NEO7_DISPLAY_LAYERS;
++	}
++	if (r[4] & 7) {
++		return NEO7_DISPLAY_EXT_LAYERS;
++	}
++	*selected_layer = (r[1] & 2) ? 1 : 0;
++	uint32_t layer = *selected_layer;
++	uint32_t delta = 0x20 * layer;
++	r[5] = neo7_read32(ovl, 0x30 + delta);
++	r[6] = neo7_read32(ovl, 0x38 + delta);
++	r[7] = neo7_read32(ovl, 0x3c + delta);
++	r[8] = neo7_read32(ovl, 0x4c + delta);
++	r[9] = neo7_read32(ovl, 0x44 + delta);
++	r[10] = neo7_read32(ovl, 0x40 + delta);
++	r[11] = neo7_read32(ovl, 0xf40 + delta);
++	r[12] = neo7_read32(ovl, 0xf4c + delta);
++	r[13] = neo7_read32(ovl, 0x2d0);
++	r[24] = neo7_read32(ovl, 0xc0 + delta);
++	if ((r[2] & (1U << (layer + 4))) || (r[5] & 0xfaf00e00U) || !(r[24] & 1) ||
++	    ((r[5] & 0x100) && (r[5] & 255) != 255) ||
++	    r[7] || r[8] || r[3] != r[6] || ((r[13] >> (layer * 4)) & 3)) {
++		return NEO7_DISPLAY_LAYOUT;
++	}
++	uint32_t format = (r[5] >> 12) & 15;
++	uint32_t swapped = (r[5] >> 24) & 1;
++	struct neo7_fb fb;
++	neo7_zero(&fb, sizeof(fb));
++	fb.base = ((uint64_t)(r[12] & 15) << 32) | r[11];
++	fb.width = r[6] & 0x1fff;
++	fb.height = (r[6] >> 16) & 0x1fff;
++	fb.stride = (r[9] & 0xffff) | ((r[10] & 15) << 16);
++	if (format == 2) {
++		fb.format = swapped ? NEO7_PIXEL_ABGR8888 : NEO7_PIXEL_ARGB8888;
++	} else if (format == 3) {
++		fb.format = swapped ? NEO7_PIXEL_BGRA8888 : NEO7_PIXEL_RGBA8888;
++	} else {
++		return NEO7_DISPLAY_FORMAT;
++	}
++	fb.size = (uint64_t)fb.stride * fb.height;
++	if (neo7_fb_validate(&fb)) {
++		return NEO7_DISPLAY_BOUNDS;
++	}
++	struct neo7_range pixels = {
++		fb.base,
++		(uint64_t)(fb.height - 1) * fb.stride + (uint64_t)fb.width * 4,
++	};
++	if (!neo7_range_contains(reserved, &pixels)) {
++		return NEO7_DISPLAY_BOUNDS;
++	}
++	*framebuffer = fb;
++	return NEO7_DISPLAY_ACCEPTED;
++}
++
++static int
++neo7_display_capture(const struct neo7_view *view, const struct neo7_range *reserved,
++    struct neo7_scanout *s)
++{
++	if (!s) {
++		return -1;
++	}
++	if (!view || !reserved) {
++		s->valid = 0;
++		return -1;
++	}
++	struct neo7_view v = *view;
++	neo7_zero(s, sizeof(*s));
++	if (!v.ovl || !v.dsi || !v.mutex || !v.ovl_mutex || !v.side_mutex || !v.side_ovl_mutex ||
++	    (((uintptr_t)v.ovl | (uintptr_t)v.dsi | (uintptr_t)v.mutex | (uintptr_t)v.ovl_mutex |
++	      (uintptr_t)v.side_mutex | (uintptr_t)v.side_ovl_mutex) & 3) ||
++	    !reserved->base || !reserved->size || reserved->size > ~(uint64_t)0 - reserved->base) {
++		return -1;
++	}
++	s->view = v;
++	uint32_t *r = s->raw;
++	enum neo7_refusal plane_status = neo7_capture_plane(v.ovl, reserved, r,
++	    &s->framebuffer, &s->layer);
++	if (plane_status) {
++		return neo7_refuse(s, plane_status);
++	}
++	r[14] = neo7_read32(v.dsi, 0x10);
++	r[15] = neo7_read32(v.dsi, 0x14);
++	r[16] = neo7_read32(v.dsi, 0x0c);
++	r[17] = neo7_read32(v.dsi, 0x60);
++	r[20] = neo7_read32(v.mutex, 0x30);
++	r[21] = neo7_read32(v.ovl_mutex, 0x30);
++	r[22] = neo7_read32(v.mutex, 0x2c);
++	r[23] = neo7_read32(v.ovl_mutex, 0x2c);
++	if ((r[14] & 0x15) || (r[15] & 3)) {
++		return neo7_refuse(s, NEO7_DISPLAY_DSI_MODE);
++	}
++	if (!(r[14] & 2)) {
++		r[25] = neo7_read32(v.dsi, 0x18);
++		r[26] = neo7_read32(v.dsi, 0x104);
++		r[27] = neo7_read32(v.dsi, 0xd00);
++		/* MT6989 programs the frame command itself (present() writes 0xd00
++		 * and 0x60); the handoff does not carry a preloaded 0x002c3909.
++		 * Lane count, packet footprint and queue size still must match.
++		 */
++		if ((r[25] & 0x3c) != 0x3c || (r[26] & 7) != 1 ||
++		    (r[17] & 0x780ff) != 0x8001) {
++			return neo7_refuse(s, NEO7_DISPLAY_DSI_OFF);
++		}
++	}
++	int found = 0;
++	for (uint32_t id = 0; id < 5; ++id) {
++		uint32_t offset = id * 0x20;
++		uint32_t mod = neo7_read32(v.mutex, 0x30 + offset);
++		uint32_t mod2 = neo7_read32(v.mutex, 0x34 + offset);
++		if (!mod && !mod2) {
++			continue;
++		}
++		r[18] |= 1U << id;
++		if (!(neo7_read32(v.ovl_mutex, 0x30 + offset) |
++		      neo7_read32(v.ovl_mutex, 0x34 + offset))) {
++			continue;
++		}
++		s->mutex_id = id;
++		found = 1;
++	}
++	if (!found) {
++		return neo7_refuse(s, NEO7_DISPLAY_MUTEX);
++	}
++	volatile uint32_t *banks[4] = { v.mutex, v.side_mutex, v.ovl_mutex, v.side_ovl_mutex };
++	uint32_t offset = s->mutex_id * 0x20;
++	for (uint32_t bank = 0; bank < 4; ++bank) {
++		s->mutex_mod[bank][0] = neo7_read32(banks[bank], 0x30 + offset);
++		s->mutex_mod[bank][1] = neo7_read32(banks[bank], 0x34 + offset);
++		s->mutex_sof[bank] = neo7_read32(banks[bank], 0x2c + offset);
++		s->mutex_cfg[bank] = neo7_read32(banks[bank], 8);
++	}
++	uint32_t side_disp = s->mutex_mod[1][0] | s->mutex_mod[1][1];
++	uint32_t side_ovl = s->mutex_mod[3][0] | s->mutex_mod[3][1];
++	s->side_active = (!!side_disp && !!side_ovl);
++	for (uint32_t bank = 0; bank < 4; ++bank) {
++		if ((bank & 1) && !s->side_active) {
++			continue;
++		}
++		if (s->mutex_sof[bank] & 0x1c7) {
++			return neo7_refuse(s, NEO7_DISPLAY_MUTEX);
++		}
++	}
++	s->reservation = *reserved;
++	s->valid = 1;
++	return 0;
++}
++
++static int
++neo7_wait_idle(volatile uint32_t *dsi)
++{
++	for (uint32_t i = 0; i < 20000000U; ++i) {
++		if (!(neo7_read32(dsi, 0x0c) & (1U << 31))) {
++			return 0;
++		}
++	}
++	return -4;
++}
++
++static int
++neo7_validate_scanout(struct neo7_scanout *s)
++{
++	if (!s || !s->valid || s->mutex_id >= 10) {
++		return -1;
++	}
++	struct neo7_scanout current;
++	struct neo7_range range = s->reservation;
++	neo7_zero(&current, sizeof(current));
++	if (neo7_display_capture(&s->view, &range, &current) ||
++	    current.mutex_id != s->mutex_id || current.layer != s->layer ||
++	    current.framebuffer.base != s->framebuffer.base ||
++	    current.framebuffer.width != s->framebuffer.width ||
++	    current.framebuffer.height != s->framebuffer.height ||
++	    current.framebuffer.stride != s->framebuffer.stride ||
++	    current.framebuffer.format != s->framebuffer.format) {
++		return neo7_refuse(s, NEO7_DISPLAY_CHANGED);
++	}
++	if (current.side_active != s->side_active) {
++		return neo7_refuse(s, NEO7_DISPLAY_CHANGED);
++	}
++	for (uint32_t bank = 0; bank < 4; ++bank) {
++		if (current.mutex_mod[bank][0] != s->mutex_mod[bank][0] ||
++		    current.mutex_mod[bank][1] != s->mutex_mod[bank][1] ||
++		    current.mutex_sof[bank] != s->mutex_sof[bank] ||
++		    current.mutex_cfg[bank] != s->mutex_cfg[bank]) {
++			return neo7_refuse(s, NEO7_DISPLAY_CHANGED);
++		}
++	}
++	return 0;
++}
++
++static int
++neo7_display_opaque(struct neo7_scanout *s)
++{
++	int status = neo7_validate_scanout(s);
++	if (status) {
++		return status;
++	}
++	volatile uint32_t *planes[2] = { s->view.ovl, s->view.side_ovl };
++	const uint32_t layers[2] = { s->layer, s->companion_layer };
++	const uint32_t count = s->canvas_valid ? 2U : 1U;
++	uint32_t control[2];
++	for (uint32_t i = 0; i < count; ++i) {
++		if (!planes[i]) {
++			return neo7_refuse(s, NEO7_DISPLAY_CHANGED);
++		}
++		control[i] = neo7_read32(planes[i], 0x30 + layers[i] * 0x20);
++	}
++	/* Native Boot_Video is BGRX and XNU leaves the high byte unused. Disable
++	 * blending on the adopted plane, preserving format, address and geometry.
++	 */
++	for (uint32_t i = 0; i < count; ++i) {
++		if (control[i] & 0x100) {
++			neo7_write32(planes[i], 0x30 + layers[i] * 0x20, control[i] & ~0x100U);
++		}
++	}
++	neo7_barrier();
++	for (uint32_t i = 0; i < count; ++i) {
++		if (neo7_read32(planes[i], 0x30 + layers[i] * 0x20) != (control[i] & ~0x100U)) {
++			return neo7_refuse(s, NEO7_DISPLAY_CHANGED);
++		}
++	}
++	s->raw[5] &= ~0x100U;
++	return 0;
++}
++
++static int
++neo7_display_present_flags(struct neo7_scanout *s, uint32_t flags)
++{
++	int status = 0;
++	if (flags & NEO7_PRESENT_REVALIDATE) {
++		status = neo7_validate_scanout(s);
++		if (status) {
++			return status;
++		}
++	}
++	volatile uint32_t *dsi = s->view.dsi;
++	if (neo7_wait_idle(dsi)) {
++		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
++	}
++	uint32_t start = neo7_read32(dsi, 0);
++	uint32_t queue = neo7_read32(dsi, 0x60);
++	if (start & ~1U) {
++		return neo7_refuse(s, NEO7_DISPLAY_START_MODE);
++	}
++	s->irq_before = neo7_read32(dsi, 0x0c);
++	/* INTSTA is write-zero-to-clear. Consume only our prior CMD_DONE/FRAME_DONE;
++	 * TE and unrelated status are preserved. FRAME_DONE must start clear.
++	 */
++	neo7_write32(dsi, 0x0c, ~0x12U);
++	neo7_barrier();
++	if (neo7_read32(dsi, 0x0c) & 0x10) {
++		return neo7_refuse(s, NEO7_DISPLAY_FRAME_UNCONFIRMED);
++	}
++	neo7_barrier();
++	if (flags & NEO7_PRESENT_TRIGGER_MODE) {
++		neo7_write32(dsi, 0x6c, neo7_read32(dsi, 0x6c) | (1U << 16));
++	}
++	/* MT6989 frame command at CMDQ0; vendor config_trigger uses two masked
++	 * writes to CMDQ_CTRL (0x60): low byte = 1, then bit 15 = 1.
++	 */
++	neo7_write32(dsi, 0xd00, 0x002c3909);
++	neo7_write32(dsi, 0x60, (queue & ~0xffU) | 1U);
++	neo7_write32(dsi, 0x60, neo7_read32(dsi, 0x60) | 0x8000U);
++	uint32_t offset = s->mutex_id * 0x20;
++	/* Stock LK ddp_mutex enable clears INTEN (0x08) and writes EN=1 at
++	 * 0x20 + 0x20*id on all four banks: disp0, disp1, ovl0, ovl1.
++	 */
++	if (flags & NEO7_PRESENT_MUTEX) {
++		volatile uint32_t *banks[4] = { s->view.mutex, s->view.side_mutex,
++			                        s->view.ovl_mutex, s->view.side_ovl_mutex };
++		for (uint32_t bank = 0; bank < 4; ++bank) {
++			neo7_write32(banks[bank], 8, 0);
++			neo7_write32(banks[bank], 0x20 + offset, 1);
++		}
++	}
++	s->mutex_cfg[0] = s->mutex_cfg[2] = 0;
++	if (s->side_active) {
++		s->mutex_cfg[1] = s->mutex_cfg[3] = 0;
++	}
++	neo7_barrier();
++	neo7_write32(dsi, 0, start & ~1U);
++	neo7_barrier();
++	neo7_write32(dsi, 0, start | 1U);
++	neo7_barrier();
++	/* The final START=0 is part of MT6989 config_trigger, not cleanup. */
++	neo7_write32(dsi, 0, 0);
++	neo7_barrier();
++	int idle_status = neo7_wait_idle(dsi);
++	s->irq_after = neo7_read32(dsi, 0x0c);
++	if (idle_status) {
++		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
++	}
++	for (uint32_t i = 0; i < 2000000U; ++i) {
++		s->irq_after = neo7_read32(dsi, 0x0c);
++		if (s->irq_after & 0x10) {
++			break;
++		}
++	}
++	if (s->irq_after & (1U << 31)) {
++		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
++	}
++	if (!(s->irq_after & 0x10)) {
++		return neo7_refuse(s, NEO7_DISPLAY_FRAME_UNCONFIRMED);
++	}
++	if (flags & NEO7_PRESENT_STAGE2) {
++		neo7_write32(dsi, 0x0c, ~0x10U);
++		neo7_barrier();
++		if (neo7_wait_idle(dsi)) {
++			return neo7_refuse(s, NEO7_DISPLAY_BUSY);
++		}
++		neo7_write32(dsi, 0x6c, neo7_read32(dsi, 0x6c) & ~(1U << 16));
++		neo7_barrier();
++	}
++	s->refusal = NEO7_DISPLAY_ACCEPTED;
++	return 0;
++}
++
++static int
++neo7_display_present(struct neo7_scanout *s)
++{
++	return neo7_display_present_flags(s, NEO7_PRESENT_ALL | NEO7_PRESENT_REVALIDATE);
++}
++
++static void
++neo7_watchdog_pet(void)
++{
++	if (!neo7_wdt_mapping && !neo7_wdt_failed) {
++		vm_offset_t mapping = ml_io_map((vm_offset_t)NEO7_WDT_BASE, (vm_size_t)NEO7_WDT_SIZE);
++		if (!mapping) {
++			neo7_wdt_failed = 1;
++			return;
++		}
++		neo7_wdt_mapping = (volatile void *)mapping;
++	}
++	if (neo7_wdt_mapping) {
++		*(volatile uint32_t *)((volatile char *)neo7_wdt_mapping + NEO7_WDT_RESTART) =
++		    (uint32_t)NEO7_WDT_KEY;
++	}
++}
++
++static void
++neo7_probe_mirror(void)
++{
++	const struct neo7_fb *fb = &neo7_scanout.framebuffer;
++	uint32_t other = neo7_scanout.layer ? 0U : 1U;
++	uint32_t low = neo7_read32(neo7_view.ovl, 0xf40 + 0x20 * other);
++	uint32_t high = neo7_read32(neo7_view.ovl, 0xf4c + 0x20 * other);
++	uint64_t phys = ((uint64_t)(high & 0xf) << 32) | low;
++	uint64_t bytes = (uint64_t)fb->stride * fb->height;
++
++	neo7_mirror_state = -1;
++	neo7_mirror_pixels = 0;
++	neo7_mirror_bytes = 0;
++	/* Accept the companion layer only inside the reservation the console
++	 * already mapped. An address outside it is a different pipe.
++	 */
++	if (!phys || phys == fb->base || phys < fb->base ||
++	    bytes > fb->size || phys - fb->base > fb->size - bytes) {
++		return;
++	}
++	if (!vinfo.v_baseaddr || vinfo.v_physaddr != fb->base ||
++	    bytes > (uint64_t)vinfo.v_rowbytes * vinfo.v_height || bytes > 0xffffffffULL) {
++		return;
++	}
++	neo7_mirror_pixels = (volatile unsigned char *)(uintptr_t)(vinfo.v_baseaddr + (phys - fb->base));
++	neo7_mirror_bytes = (uint32_t)bytes;
++	neo7_mirror_state = 1;
++}
++
++static void
++neo7_mirror(void)
++{
++	if (neo7_mirror_state == 0) {
++		neo7_probe_mirror();
++	}
++	if (neo7_mirror_state != 1 || !neo7_mirror_pixels || !vinfo.v_baseaddr) {
++		return;
++	}
++	const volatile uint64_t *src = (const volatile uint64_t *)(uintptr_t)vinfo.v_baseaddr;
++	volatile uint64_t *dst = (volatile uint64_t *)neo7_mirror_pixels;
++	uint32_t words = neo7_mirror_bytes / 8U;
++	for (uint32_t i = 0; i < words; ++i) {
++		dst[i] = src[i];
++	}
++	neo7_barrier();
++}
++
++static int
++neo7_prop_u32(DTEntry node, const char *name, uint32_t *out)
++{
++	void const *value = 0;
++	unsigned int size = 0;
++	if (SecureDTGetProperty(node, name, &value, &size) != kSuccess ||
++	    size != sizeof(uint32_t) || !value) {
++		return -1;
++	}
++	neo7_copy(out, value, sizeof(uint32_t));
++	return 0;
++}
++
++static int
++neo7_prop_u64_pair(DTEntry node, const char *name, uint64_t *a, uint64_t *b)
++{
++	void const *value = 0;
++	unsigned int size = 0;
++	if (SecureDTGetProperty(node, name, &value, &size) != kSuccess ||
++	    size != 16 || !value) {
++		return -1;
++	}
++	neo7_copy(a, value, sizeof(uint64_t));
++	neo7_copy(b, (const unsigned char *)value + 8, sizeof(uint64_t));
++	return 0;
++}
++
++/* Adopt the loader's inherited scanout. Called once from PE_create_console()
++ * after initialize_screen() mapped the framebuffer. */
++int
++realme_neo7_display_init(void)
++{
++	static const uint64_t expected[NEO7_BANK_COUNT] = {
++		0x14402000ULL, /* OVL0 */
++		0x1420a000ULL, /* DSI0 */
++		0x14001000ULL, /* mutex0 */
++		0x14401000ULL, /* ovl_mutex */
++		0x14201000ULL, /* side_mutex */
++		0x14601000ULL, /* side_ovl_mutex */
++		0x14602000ULL, /* OVL1 */
++	};
++	static const char compatible[] = "mediatek,mt6989-inherited-display";
++	DTEntry node;
++	void const *value = 0;
++	unsigned int size = 0;
++	struct neo7_fb fb;
++	struct neo7_range reserved;
++	uint64_t banks[NEO7_BANK_COUNT][2];
++	volatile uint32_t *mapped[NEO7_BANK_COUNT];
++	unsigned char registers[NEO7_BANK_COUNT * 16];
++	int status;
++
++	if (neo7_init_state > 0) {
++		return 0;
++	}
++	if (neo7_init_state < 0) {
++		return neo7_init_state;
++	}
++	if (!vinfo.v_baseaddr || !vinfo.v_physaddr || !vinfo.v_width || !vinfo.v_height) {
++		neo7_init_state = -1;
++		return neo7_init_state;
++	}
++	if (SecureDTLookupEntry(NULL, "/yukino-framebuffer", &node) != kSuccess) {
++		neo7_init_state = -2;
++		return neo7_init_state;
++	}
++	if (SecureDTGetProperty(node, "compatible", &value, &size) != kSuccess ||
++	    size != sizeof(compatible) || !value ||
++	    __builtin_memcmp(value, compatible, sizeof(compatible)) != 0) {
++		neo7_init_state = -2;
++		return neo7_init_state;
++	}
++	neo7_zero(&fb, sizeof(fb));
++	if (neo7_prop_u64_pair(node, "reg", &fb.base, &fb.size) ||
++	    neo7_prop_u32(node, "width", &fb.width) ||
++	    neo7_prop_u32(node, "height", &fb.height) ||
++	    neo7_prop_u32(node, "stride", &fb.stride) ||
++	    neo7_prop_u32(node, "format", &fb.format) ||
++	    neo7_fb_validate(&fb)) {
++		neo7_init_state = -3;
++		return neo7_init_state;
++	}
++	if (SecureDTGetProperty(node, "display-reg", &value, &size) != kSuccess ||
++	    size != sizeof(registers) || !value) {
++		neo7_init_state = -4;
++		return neo7_init_state;
++	}
++	neo7_copy(registers, value, sizeof(registers));
++	for (int i = 0; i < NEO7_BANK_COUNT; ++i) {
++		int off = i * 16;
++		neo7_copy(&banks[i][0], &registers[off], 8);
++		neo7_copy(&banks[i][1], &registers[off + 8], 8);
++		if (i == NEO7_RESERVED_WINDOW_ID && !banks[i][0] && !banks[i][1]) {
++			mapped[i] = 0;
++			continue;
++		}
++		if (banks[i][0] != expected[i] || banks[i][1] != NEO7_BANK_SIZE) {
++			neo7_init_state = -4;
++			return neo7_init_state;
++		}
++		vm_offset_t va = ml_io_map((vm_offset_t)banks[i][0], (vm_size_t)banks[i][1]);
++		if (!va) {
++			neo7_init_state = -5;
++			return neo7_init_state;
++		}
++		mapped[i] = (volatile uint32_t *)va;
++	}
++	neo7_view = (struct neo7_view){ mapped[0], mapped[1], mapped[2], mapped[3],
++		                        mapped[4], mapped[5], mapped[6] };
++	reserved = (struct neo7_range){ fb.base, fb.size };
++	status = neo7_display_capture(&neo7_view, &reserved, &neo7_scanout);
++	if (status) {
++		neo7_init_state = -6;
++		return neo7_init_state;
++	}
++	if (neo7_scanout.framebuffer.base != fb.base ||
++	    neo7_scanout.framebuffer.width != fb.width ||
++	    neo7_scanout.framebuffer.height != fb.height ||
++	    neo7_scanout.framebuffer.stride != fb.stride ||
++	    neo7_scanout.framebuffer.format < NEO7_PIXEL_ARGB8888 ||
++	    neo7_scanout.framebuffer.format > NEO7_PIXEL_BGRA8888) {
++		neo7_init_state = -7;
++		return neo7_init_state;
++	}
++	status = neo7_display_opaque(&neo7_scanout);
++	if (status) {
++		neo7_init_state = -8;
++		return neo7_init_state;
++	}
++	neo7_mirror_state = 0;
++	neo7_probe_mirror();
++	neo7_init_state = 1;
++	return 0;
++}
++
++/* Submit the current video-console framebuffer to the inherited CMD-mode DSI
++ * panel. Called from vcputc_options() on every completed line; never logs.
++ * The AP watchdog is reloaded as part of the same liveness proof the loader
++ * used: a presented frame means the kernel is still making progress.
++ */
++int
++realme_neo7_display_present(void)
++{
++	int status;
++
++	if (neo7_init_state <= 0) {
++		return -1;
++	}
++	if (__atomic_exchange_n(&neo7_present_busy, 1, __ATOMIC_ACQUIRE)) {
++		return -1;
++	}
++	neo7_watchdog_pet();
++	neo7_barrier();
++	neo7_mirror();
++	status = neo7_display_present(&neo7_scanout);
++	if (status) {
++		/* A second frame's revalidation compares registers the first
++		 * submission just changed; retry the complete sequence without it.
++		 */
++		status = neo7_display_present_flags(&neo7_scanout, NEO7_PRESENT_ALL);
++	}
++	__atomic_store_n(&neo7_present_busy, 0, __ATOMIC_RELEASE);
++	return status;
++}
+\ No newline at end of file
+diff --git a/osfmk/console/realme_neo7_display.h b/osfmk/console/realme_neo7_display.h
+new file mode 100644
+index 0000000..b1688fd
+--- /dev/null
++++ b/osfmk/console/realme_neo7_display.h
+@@ -0,0 +1,10 @@
++/*
++ * Realme Neo7 (RMX5060 / MT6989) inherited CMD-mode DSI boot console.
++ */
++#ifndef _OSFMK_CONSOLE_REALME_NEO7_DISPLAY_H_
++#define _OSFMK_CONSOLE_REALME_NEO7_DISPLAY_H_
++
++int realme_neo7_display_init(void);
++int realme_neo7_display_present(void);
++
++#endif /* _OSFMK_CONSOLE_REALME_NEO7_DISPLAY_H_ */
+\ No newline at end of file
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index 648cb70..4025006 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -148,6 +148,27 @@ static uint32_t gc_buffer_columns;
+ static uint32_t gc_buffer_rows;
+ static uint32_t gc_buffer_size;
+ 
++/*
++ * The boot console is enabled from PE_create_console(), before vm_init(), so
++ * kalloc_data() cannot provide the glyph grid: gc_enable() would leave
++ * gc_buffer_size at zero and gc_paint_char() would refuse every cell. Give the
++ * early console a BSS grid instead; it is never passed to kfree_data().
++ */
++#define REALME_EARLY_VC_COLUMNS 128
++#define REALME_EARLY_VC_ROWS    128
++static unsigned char realme_early_attributes[REALME_EARLY_VC_COLUMNS * REALME_EARLY_VC_ROWS];
++static unsigned char realme_early_characters[REALME_EARLY_VC_COLUMNS * REALME_EARLY_VC_ROWS];
++static unsigned char realme_early_colorcodes[REALME_EARLY_VC_COLUMNS * REALME_EARLY_VC_ROWS];
++static unsigned char realme_early_tab_stops[REALME_EARLY_VC_COLUMNS];
++static boolean_t gc_buffers_static = FALSE;
++
++/*
++ * Realme Neo7 (MT6989) CMD-mode DSI panel: each completed console line is
++ * submitted to the inherited display (and mirrored into the companion OVL
++ * layer) by osfmk/console/realme_neo7_display.c.
++ */
++extern int realme_neo7_display_present(void);
++
+ 
+ LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
+ static lck_ticket_t vcputc_lock;
+@@ -378,10 +399,15 @@ gc_enable( boolean_t enable )
+ 
+ 		VCPUTC_LOCK_UNLOCK();
+ 
+-		kfree_data(buffer_attributes, buffer_size);
+-		kfree_data(buffer_characters, buffer_size);
+-		kfree_data(buffer_colorcodes, buffer_size);
+-		kfree_data(buffer_tab_stops, buffer_columns);
++		if (gc_buffers_static) {
++			/* BSS grid: there is no allocation to release. */
++			gc_buffers_static = FALSE;
++		} else {
++			kfree_data(buffer_attributes, buffer_size);
++			kfree_data(buffer_characters, buffer_size);
++			kfree_data(buffer_colorcodes, buffer_size);
++			kfree_data(buffer_tab_stops, buffer_columns);
++		}
+ 	} else {
+ 		VCPUTC_LOCK_UNLOCK();
+ 	}
+@@ -421,6 +447,32 @@ gc_enable( boolean_t enable )
+ 					memset( buffer_tab_stops, 0, buffer_columns );
+ 				}
+ 			}
++		} else if (!gc_buffers_static) {
++			/*
++			 * First enable happens before the VM exists. Use the BSS grid
++			 * so the empty console still has cells to paint into; a later
++			 * enable with the VM up keeps it rather than reallocating.
++			 */
++			buffer_columns = vinfo.v_columns;
++			buffer_rows    = vinfo.v_rows;
++			if (buffer_columns > REALME_EARLY_VC_COLUMNS) {
++				buffer_columns = REALME_EARLY_VC_COLUMNS;
++			}
++			if (buffer_rows > REALME_EARLY_VC_ROWS) {
++				buffer_rows = REALME_EARLY_VC_ROWS;
++			}
++			buffer_size = buffer_columns * buffer_rows;
++			if (buffer_size) {
++				buffer_attributes = realme_early_attributes;
++				buffer_characters = realme_early_characters;
++				buffer_colorcodes = realme_early_colorcodes;
++				buffer_tab_stops  = realme_early_tab_stops;
++				memset( buffer_attributes, ATTR_NONE, buffer_size );
++				memset( buffer_characters, ' ', buffer_size );
++				memset( buffer_colorcodes, COLOR_CODE_SET( 0, COLOR_FOREGROUND, TRUE ), buffer_size );
++				memset( buffer_tab_stops, 0, buffer_columns );
++				gc_buffers_static = TRUE;
++			}
+ 		}
+ 
+ 		VCPUTC_LOCK_LOCK();
+@@ -1236,6 +1288,15 @@ vcputc_options(char c, __unused bool poll)
+ 			gc_hide_cursor(gc_x, gc_y);
+ 			gc_putchar(c);
+ 			gc_show_cursor(gc_x, gc_y);
++			/*
++			 * A command-mode panel needs a submission before its pixels
++			 * reach the glass. Submit on every completed line during
++			 * bring-up so the screen tracks the console up to the last
++			 * line before a hang or panic.
++			 */
++			if (c == '\n') {
++				(void)realme_neo7_display_present();
++			}
+ 		}
+ #if SCHED_HYGIENE_DEBUG
+ 		abandon_preemption_disable_measurement();
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index db1c4a0..3d329a0 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -8,6 +8,9 @@
+ #include <mach/vm_param.h>
+ #include <pexpert/protos.h>
+ #include <pexpert/pexpert.h>
++#include <console/serial_protos.h>
++#include <console/video_console.h>
++#include <console/realme_neo7_display.h>
+ #include <pexpert/boot.h>
+ #include <pexpert/device_tree.h>
+ #include <pexpert/pe_images.h>
+@@ -546,12 +549,35 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ void
+ PE_create_console(void)
+ {
++	int dstatus;
++
+ 	/*
+ 	 * Check the head of VRAM for a panic log saved on last panic.
+ 	 * Do this before the VRAM is trashed.
+ 	 */
+ 	check_for_panic_log();
+ 
++	if (PE_state.video.v_baseAddr) {
++		/*
++		 * Realme Neo7 (MT6989): acquire the video console in arm_init
++		 * instead of waiting for the kernel_bootstrap_thread call after
++		 * spllo(). The inherited panel is a command-mode DSI display;
++		 * the video console has to be drawing before interrupts are
++		 * unmasked, otherwise the early XNU log never reaches the
++		 * framebuffer or the glass. Only the inherited scanout is used.
++		 */
++		(void)switch_to_video_console();
++		PE_initialize_console(&PE_state.video, kPETextMode);
++		initialize_screen(NULL, kPEAcquireScreen);
++		dstatus = realme_neo7_display_init();
++		if (dstatus == 0) {
++			printf("realme-neo7-display: scanout adopted\n");
++		} else {
++			printf("realme-neo7-display: init failed %d\n", dstatus);
++		}
++		return;
++	}
++
+ 	if (PE_state.video.v_display) {
+ 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
+ 	} else {
