@@ -117,46 +117,20 @@ jobs:
           # toolchain is cached, so this build only runs on a cache miss.
           key: unixnu-linux-toolchain-v1-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
 
-      - name: Install ccache
-        id: ccache-install
-        run: |
-          set -eu
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ccache
-          ccache --version | head -1
-
-      - name: Restore ccache for the Linux XNU clang build
-        id: ccache-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/ccache
-          key: ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
-          restore-keys: |
-            ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Install the Linux XNU toolchain
         id: xnu-toolchain
-        env:
-          CCACHE_DIR: ${{ runner.temp }}/ccache
-          # LLVM is unpacked under $TMPDIR (/var/tmp), outside the checkout.
-          # Relative paths let a restored cache hit even when the temporary
-          # build directory has a different random name.
-          CCACHE_BASEDIR: /var/tmp
-          CCACHE_NOHASHDIR: "true"
-          CCACHE_SLOPPINESS: time_macros
-          CCACHE_COMPRESS: "true"
-          CCACHE_MAXSIZE: 2G
-          CMAKE_C_COMPILER_LAUNCHER: ccache
-          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        # Never let ccache intercept the custom LLVM/toolchain build: this step
+        # installs the compiler itself. ccache is installed and restored only
+        # for the XNU kernel build in Package below.
         run: |
           set -eu
           prefix="$GITHUB_WORKSPACE/.cache/unixnu-linux"
           # The script installs its apt dependencies and /usr/bin shims, then
           # builds XNU clang, cctools, mig/iig and lzfse. A cache hit skips the
           # expensive builds but still refreshes the shims. sudo resets the
-          # environment, so preserve the ccache and CMake launcher settings
-          # explicitly for the root-owned toolchain build.
-          sudo --preserve-env=CCACHE_DIR,CCACHE_BASEDIR,CCACHE_NOHASHDIR,CCACHE_SLOPPINESS,CCACHE_COMPRESS,CCACHE_MAXSIZE,CMAKE_C_COMPILER_LAUNCHER,CMAKE_CXX_COMPILER_LAUNCHER \
+          # environment, so preserve the DEBIAN_FRONTEND setting explicitly
+          # for the root-owned toolchain build.
+          sudo --preserve-env=DEBIAN_FRONTEND \
             env DEBIAN_FRONTEND=noninteractive python3 \
             UniXNU/scripts/linux/setup-toolchain.py "$prefix" -j"$(nproc)"
           echo "UNIXNU_TOOLCHAIN=$prefix" >> "$GITHUB_ENV"
@@ -265,6 +239,26 @@ jobs:
           fi
           test -s seed/data.dbr
           sha256sum seed/data.dbr
+
+      # ccache is for the XNU kernel build (Package) only. Installed after the
+      # custom LLVM toolchain and prebuilt LLVM so installing LLVM never goes
+      # through ccache.
+      - name: Install ccache
+        id: ccache-install
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache
+          ccache --version | head -1
+
+      - name: Restore ccache for the Linux XNU clang build
+        id: ccache-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch') }}
+          restore-keys: |
+            ccache-unixnu-clang-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Package
         working-directory: device

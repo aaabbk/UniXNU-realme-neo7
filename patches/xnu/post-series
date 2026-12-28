@@ -1,3 +1,7 @@
 # Device patches that need the post-OS context (boot_progress and the
 # serial_console hook that zzz-boot-progress.patch introduces).
 realme-neo7-ramoops-console.patch
+
+# Realme Neo7 CMD-mode DSI boot console for the UniXNU XNU kernel:
+# early video console acquire, BSS glyph grid, ML6989 inherited scanout push.
+realme-neo7-console-display.patch
