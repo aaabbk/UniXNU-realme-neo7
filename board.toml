@@ -202,7 +202,7 @@ config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "
 
 [os_overrides."ios-27.2.1-24B156".kernel.prelink]
 # The target identity above is D83, but the prelink donor stays the 24B156
-# iPhone18,2 kernelcache already used by the two successful diagnostic runs.
+# iPhone18,2 kernelcache (same build 24B156, pinned hash).
 # Pinned XnuPrelink (c9082c9) places native __DATA_CONST (0x138000) at the
 # collection __DATA_CONST start; the D83 24B156 collection has only 0x11b578
 # before its first retained segment. Run 51823060854 failed with that overlap.
@@ -212,7 +212,11 @@ kernelcache_sha256 = "f6f31ac427bed2cdcf1353a6d84e3c2897354a86b2cc708f0e330a99be
 # The retained donor's AMFI wrapper. D83's corresponding wrapper is recorded in
 # work/unixnu-e0/candidate-d83/early-security-init.json for when the donor moves.
 early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffe000927b430"
-extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--allow-missing"]
+# Strict complete prelink: 24B156 reviewed identities close the closure with
+# zero missing and zero stubbed targets. No --allow-missing: XnuPrelink's
+# loadable/runtime_qualified are statically false by design (the same supported
+# gate as diting's 24B156 require_complete_prelink).
+extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"]
 
 [os_overrides."ios-27.2.1-24B156".root]
 os_volume_uuid = "67A26DB8-3EEB-461F-ADB1-98A968E4BA7F"

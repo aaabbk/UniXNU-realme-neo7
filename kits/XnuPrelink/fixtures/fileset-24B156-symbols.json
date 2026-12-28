@@ -9,7 +9,7 @@
       "original_size": 12,
       "original_sha256": "d81a6809f44fa6dc4b5926986d74ff6c7aeec7cd278ab31bae93d2b5b4d2a2da",
       "native_symbol": "_mach_continuous_time",
-      "evidence": "24B156 body equals the 24A446 reviewed identity 0xfffffe000ab84518 (_mach_continuous_time) after the compiler PAC-check normalisation with equal length; client set ['com.apple.driver.AppleARMWatchdogTimer', 'com.apple.driver.AppleM2ScalerCSCDriver', 'com.apple.driver.ApplePMGR', 'com.apple.driver.IODARTFamily', 'com.apple.filesystems.apfs', 'com.apple.iokit.IOHIDFamily', 'com.apple.iokit.IOMobileGraphicsFamily'] agrees. 24A446 evidence: UUID-identical client fixups agree in both directions. The iPad reviewed body hash was checked; normalized function bodies and ordered literals match across donors. Compared 40 matching client(s) across the full filesets; source definition in osfmk/kern/clock.c.",
+      "evidence": "24B156 0xfffffe000abd469c is 12 bytes: bti c; mrs x0, S3_4_C15_C10_6; ret. Its only caller is firehose_buffer_stream_chunk_install (0xfffffe000b471750), whose native pair _firehose_buffer_stream_chunk_install calls _mach_continuous_time (0xfffffff007321050). XNU 12377 osfmk/kern/clock.c:1727 mach_continuous_time() with HAS_CONTINUOUS_HWCLOCK and !HIBERNATION is return ml_get_hwclock() (mrs S3_4_C15_C10_6), matching the 12-byte stock body. Original 24A446 reviewed identity reached the same _mach_continuous_time mapping; diting _ml_get_timebase label is rejected.",
       "reference_original": "0xfffffe000ab84518",
       "clients": {
         "com.apple.driver.AppleARMWatchdogTimer": 1,
@@ -1255,6 +1255,131 @@
         "com.apple.driver.AppleARMWatchdogTimer": 1,
         "com.apple.filesystems.apfs": 1
       }
+    },
+    {
+      "original": "0xfffffe000b319720",
+      "original_size": 288,
+      "original_sha256": "649edcc31592e4f205ac3a979b36487a5a49afc78aaec1cec1b1007b99fce4f9",
+      "native_symbol": "__ZN9IOService12Start_InvokeE5IORPCP15OSMetaClassBasePFiS2_PS_E",
+      "evidence": "24B156 IOService::Start_Invoke: DriverKit invoke verified by exact 16-byte message header constant f293d6e6dd766fab0800000000000000 matching REF Start_Invoke."
+    },
+    {
+      "original": "0xfffffe000b18850c",
+      "original_size": 24,
+      "original_sha256": "0772b1e875229d91a0e882040a0e3bba3ebebc9050e0a0c49f9bc476f521be32",
+      "native_symbol": "_kernel_image4_execute_object",
+      "evidence": "24B156: follows _kernel_image4_copy_nonce; validates 2 non-null args and tail-calls TXM selector 0x37 (55) helper calling _code_signing_allocate."
+    },
+    {
+      "original": "0xfffffe000b48d970",
+      "original_size": 16,
+      "original_sha256": "270e3f8691f72932d5b54c15ba75782fa0a900b4afe6ad4133552961da730434",
+      "native_symbol": "_kernel_image4_storage_data",
+      "evidence": "24B156: TXM stub panicking with unsupported AppleImage4 interface @txm.c:1649 (txm_image4_storage_data); maps to native _kernel_image4_storage_data."
+    },
+    {
+      "original": "0xfffffe000b188408",
+      "original_size": 120,
+      "original_sha256": "69c79bbdc700d2f455f9d929843b25f8c0833633985a4f2d6ec2bccea2a5125c",
+      "native_symbol": "_kernel_image4_set_nonce",
+      "evidence": "24B156: follows _kernel_image4_monitor_trap; constructs TXM selector 0x34 (52) call with 3 args (txm_image4_set_nonce)."
+    },
+    {
+      "original": "0xfffffe000b319840",
+      "original_size": 288,
+      "original_sha256": "f696104576957d9b12393117980c39b731cadb4040cd3e1ff2b2f045cd730377",
+      "native_symbol": "__ZN9IOService11Stop_InvokeE5IORPCP15OSMetaClassBasePFiS2_PS_E",
+      "evidence": "24B156 IOService::Stop_Invoke: DriverKit invoke verified by exact 16-byte message header constant a59f451c0415e7980800000000000000 matching REF Stop_Invoke."
+    },
+    {
+      "original": "0xfffffe000b188480",
+      "original_size": 108,
+      "original_sha256": "72abaa8d166a02ed91abdb764de5358615cc43a6144af1530a34805e4b37726b",
+      "native_symbol": "_kernel_image4_roll_nonce",
+      "evidence": "24B156: follows _kernel_image4_set_nonce; constructs TXM selector 0x35 (53) call with 1 arg (txm_image4_roll_nonce)."
+    },
+    {
+      "original": "0xfffffe000b1884ec",
+      "original_size": 32,
+      "original_sha256": "28b3358a70b9ddef3ef5040b8f95a92951f3cdf3029eb0a3c1aa29bf435545f8",
+      "native_symbol": "_kernel_image4_copy_nonce",
+      "evidence": "24B156: follows _kernel_image4_roll_nonce; validates 4 non-null args and tail-calls TXM selector 0x36 (54) helper (txm_image4_copy_nonce)."
+    },
+    {
+      "original": "0xfffffe000b31c880",
+      "original_size": 480,
+      "original_sha256": "a67372f6730d71dec440da462c1ce68d40cbea3eabe1842bcc64b4367dd70843",
+      "native_symbol": "__ZN9IOService25StateNotificationItemCopyEP8OSStringPP12OSDictionaryPFiP15OSMetaClassBase5IORPCE",
+      "evidence": "24B156: 1 callee + 1 data ref + 3 PAC diversities against ref."
+    },
+    {
+      "original": "0xfffffe000b319d58",
+      "original_size": 276,
+      "original_sha256": "5728730406b02ddf674fdf8ca726ec9909edc10af3ce143dd60917e6cdaa9482",
+      "native_symbol": "__ZN9IOService20SetProperties_InvokeE5IORPCP15OSMetaClassBasePFiS2_P12OSDictionaryE",
+      "evidence": "24B156 body checks two IORPC message markers == 2, size >= 0x6c and reply >= 0x3c, then validate the argument at [reply+0x20] through its getMetaClass vtable (+0x38) and superClassLink chain ([meta+0x10]) against OSDictionary::gMetaClass 0xfffffe000b808350, calls the callback with PAC diversity 0xe4fe, and on success writes reply size 0x3c, signature literal +0xdb0, d0 +0x668 and zero [reply+0x34]. Native IOService::SetProperties_Invoke (0xfffffff007a3dadc) has the identical checks, 0x70260db0/+0xdb0 signature literal, 0x3c reply size, 0xbb0 literal, callback 0xe4fe and OSDictionary OSDynamicCast (0x7220e68); only the cast is inlined vs safeMetaCast."
+    }
+  ],
+  "data": [
+    {
+      "original": "0xfffffe0007044788",
+      "native_symbol": "_PE_arm_debug_panic_hook",
+      "addend": 0,
+      "evidence": "24B156: __TEXT,__const 8 bytes before _empty_label (0xfffffe0007044790), identical layout to ref; loaded via GOT 0xfffffe0007f90b78 by AppleARMWatchdogTimer and written with a callback signed with PAC 0x2abe."
+    },
+    {
+      "original": "0xfffffe000b770680",
+      "native_symbol": "_vfs_smr",
+      "addend": 0,
+      "evidence": "24B156: __DATA,__data SMR clock initialized to {2, 2}, referenced by _resize_namecache, _vfs_mountroot, _mount_common, _dounmount, and APFS."
+    },
+    {
+      "original": "0xfffffe000b793ce8",
+      "native_symbol": "_kext_assertions_enable",
+      "addend": 0,
+      "evidence": "24B156: __DATA,__common 32-bit zero-initialized global (RELEASE) checked by 70+ IOHIDFamily assertion guards; matches _kext_assertions_enable in osfmk/kern/debug.c."
+    },
+    {
+      "original": "0xfffffe000b79d538",
+      "native_symbol": "_audio_active",
+      "addend": 0,
+      "evidence": "24B156: __DATA,__common global pointed to by oid_arg1 of sandbox's 'audio_active' sysctl OID at 0xfffffe000b9ff200."
+    },
+    {
+      "original": "0xfffffe0007ed7fa8",
+      "native_symbol": "__ZN12OSCollection9metaClassE",
+      "addend": 0,
+      "evidence": "24B156 __DATA_CONST,__const holds the const pointer 0xfffffe0007ed7fa8 -> 0xfffffe000b808570, which is OSCollection::gMetaClass: _ZNK12OSCollection12getMetaClassEv returns it and OSArray/OSDictionary/OSSet/OSOrderedSet MetaClass constructors reference it. It is exactly the const pointer generated by OSDefineMetaClassWithInit (const OSMetaClass * const className::metaClass = &className::gMetaClass). Native symbol is the same const pointer __ZN12OSCollection9metaClassE."
+    },
+    {
+      "original": "0xfffffe0007ed7fb0",
+      "native_symbol": "__ZN8OSObject9metaClassE",
+      "addend": 0,
+      "evidence": "24B156 __DATA_CONST,__const holds the const pointer 0xfffffe0007ed7fb0 -> 0xfffffe000b80aeb8, which is OSObject::gMetaClass: _ZNK8OSObject12getMetaClassEv returns it and 111 kernel functions/kext declarations reference it as the root metaclass. Generated by OSDefineMetaClassWithInit as OSObject::metaClass. Native symbol __ZN8OSObject9metaClassE."
+    },
+    {
+      "original": "0xfffffe0007ed8038",
+      "native_symbol": "__ZN12IOUserClient9metaClassE",
+      "addend": 0,
+      "evidence": "24B156 __DATA_CONST,__const holds the const pointer 0xfffffe0007ed8038 -> 0xfffffe000b80a920, which is IOUserClient::gMetaClass: _ZNK12IOUserClient12getMetaClassEv returns it and IOUserClient20229::MetaClass references it. Generated by OSDefineMetaClassWithInit as IOUserClient::metaClass. Native symbol __ZN12IOUserClient9metaClassE."
+    },
+    {
+      "original": "0xfffffe0007f055d0",
+      "native_symbol": "__ZN18IOMemoryDescriptor9metaClassE",
+      "addend": 0,
+      "evidence": "24B156 __DATA_CONST,__const holds the const pointer 0xfffffe0007f055d0 -> 0xfffffe000b809890, which is IOMemoryDescriptor::gMetaClass: references include _ZNK18IOMemoryDescriptor12getMetaClassEv, IOMemoryDescriptor::MetaClass constructors and IOGeneralMemoryDescriptor::MetaClass. It sits immediately before IONVRAMController::metaClass (0xfffffe0007f055d8 -> 0xfffffe000b80ad20 = IONVRAMController::getMetaClass result). Native symbol __ZN18IOMemoryDescriptor9metaClassE."
+    },
+    {
+      "original": "0xfffffe000b809100",
+      "native_symbol": "_gIOParentMatchKey",
+      "addend": 0,
+      "evidence": "24B156 __DATA,__common OSSymbol* written in IOService::initialize (0xfffffe000b355f34 native pair __ZN9IOService10initializeEv) by OSSymbol::withCStringNoCopy(\"IOParentMatch\") at 0xfffffe00070c1b55; XNU 12377 iokit/Kernel/IOService.cpp:607 initializes gIOAllCPUInitializedKey and :468 gIOParentMatchKey; adjacent stores in the same function at +0x100 and +0xf8 hold IOParentMatch/neighbouring keys. Native symbol _gIOParentMatchKey."
+    },
+    {
+      "original": "0xfffffe000b80b140",
+      "native_symbol": "_gIOAllCPUInitializedKey",
+      "addend": 0,
+      "evidence": "24B156 __DATA,__common OSSymbol* written in IOService::initialize (0xfffffe000b355f34) by OSSymbol::withCStringNoCopy(\"IOAllCPUInitialized\") at 0xfffffe00070c20e3; XNU 12377 iokit/Kernel/IOService.cpp:607 gIOAllCPUInitializedKey = OSSymbol::withCStringNoCopy(kIOAllCPUInitializedKey). Native symbol _gIOAllCPUInitializedKey."
     }
   ]
 }
