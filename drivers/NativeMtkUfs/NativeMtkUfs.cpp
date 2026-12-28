@@ -777,8 +777,14 @@ static void utpGateUnlockTracked(void)
 // manifest (expdb is the stock AEE partition there and is never written).
 // Zero blocks means no log window: native_ufs_log_open() refuses.
 uint64_t kLogWindowFirstLba = 0;
+uint64_t kLogWindowBlocks = 0;
 uint64_t kLogWindowLastLba = 0;
-
+uint64_t gLogFirstLba = 0;
+uint64_t gLogBlocks = 0;
+bool gLogOpen = false;
+volatile uint32_t gLogPanicHeld = 0;
+volatile uint32_t native_mtkufs_log_open_attempts = 0;
+volatile uint32_t native_mtkufs_log_writes = 0;
 volatile uint32_t native_mtkufs_log_errors = 0;
 const OSMetaClass *gBlockMediaMeta;
 uintptr_t gBlockMediaDispatch[190];
@@ -2261,15 +2267,17 @@ bool NativeMtkUfs::readDeviceBlocksLocked(uint64_t lba, uint32_t blocks, void *o
 
 static bool unixnuWriteAllowed(uint64_t lba, uint32_t blocks)
 {
-  (void)lba;
-  (void)blocks;
-  // realme P3: read-only OS window only; never write Data/Log/Export.
-  return false;
+  // realme Neo7: the only writable range is the SHNGROOT manifest Log region.
+  // The OS/SystemOS containers stay read-only; Data/Export are absent.
+  if (!gUnixnuVerified || blocks == 0) {
+    return false;
+  }
+  return rangeInside(lba, blocks, kLogWindowFirstLba, kLogWindowBlocks);
 }
 
 bool NativeMtkUfs::writeDeviceBlocks(uint64_t lba, uint32_t blocks, const void *in)
 {
-  if (!gUtpGate) {
+  if (!gUtpGate || gLogPanicHeld) {
     return writeDeviceBlocksLocked(lba, blocks, in);
   }
   utpGateLockTracked();
@@ -2297,12 +2305,12 @@ bool NativeMtkUfs::logWriteBlocks(uint64_t lba, uint32_t blocks, const void *in)
 
 bool NativeMtkUfs::writeDeviceBlocksLocked(uint64_t lba, uint32_t blocks, const void *in)
 {
-  // realme P3: read-only; unixnuWriteAllowed() always refuses.
+  // Only the verified unixnu Log region is writable.
   if (!unixnuWriteAllowed(lba, blocks)) {
     native_mtkufs_write_refused = native_mtkufs_write_refused + 1;
     if (native_mtkufs_write_refused <= 8) {
       kprintf("NativeMtkUfs: WRITE refused lba=%llu blocks=%u verified=%u "
-              "(read-only port; no writable window)\n",
+              "(only the unixnu Log region is writable)\n",
               static_cast<unsigned long long>(lba), blocks, gUnixnuVerified ? 1U : 0U);
     }
     return false;
@@ -2415,7 +2423,7 @@ bool NativeMtkUfs::writeDeviceBlocksLocked(uint64_t lba, uint32_t blocks, const 
 // still in the device's write cache.
 bool NativeMtkUfs::syncDeviceCache()
 {
-  if (!gUtpGate) {
+  if (!gUtpGate || gLogPanicHeld) {
     return syncDeviceCacheLocked();
   }
   utpGateLockTracked();
@@ -2458,6 +2466,105 @@ bool NativeMtkUfs::syncDeviceCacheLocked()
   }
   native_mtkufs_syncs = native_mtkufs_syncs + 1;
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Console boot-log window: the SHNGROOT manifest's Log region.
+// ---------------------------------------------------------------------------
+// The kernel boot-log writer (osfmk/kern/realme_neo7_bootlog.c) drives these
+// three narrow entry points.  They can only reach [kLogWindowFirstLba,
+// kLogWindowLastLba], and only after the GPT + SHNGROOT manifest + OS container
+// verified.  Return 1 from open with the absolute 4096-byte first LBA and the
+// window size in blocks; *why names the refusal for the writer's retry loop.
+extern "C" int native_ufs_log_open(uint64_t *firstLba, uint64_t *blocks, const char **why)
+{
+  const char *reason = "";
+  int ok = 0;
+  native_mtkufs_log_open_attempts = native_mtkufs_log_open_attempts + 1;
+  NativeMtkUfs *drv = gBlockMedia;
+  if (!drv) {
+    reason = "no root layout";
+  } else if (gLogOpen) {
+    reason = "already open";
+  } else if (!gUnixnuVerified || kLogWindowBlocks < 2) {
+    reason = "no verified unixnu Log region";
+  } else if (!drv->logWindowReady()) {
+    reason = "device not ready";
+  } else if (drv->logWindowWriteProtected()) {
+    reason = "lu write protected";
+  } else {
+    gLogFirstLba = kLogWindowFirstLba;
+    gLogBlocks = kLogWindowBlocks;
+    gLogOpen = true;
+    if (firstLba) {
+      *firstLba = gLogFirstLba;
+    }
+    if (blocks) {
+      *blocks = gLogBlocks;
+    }
+    kprintf("NativeMtkUfs: log window open lba=%llu..%llu (%llu blocks, %llu MiB)\n",
+            static_cast<unsigned long long>(kLogWindowFirstLba),
+            static_cast<unsigned long long>(kLogWindowLastLba),
+            static_cast<unsigned long long>(kLogWindowBlocks),
+            static_cast<unsigned long long>((kLogWindowBlocks * 4096ULL) >> 20));
+    ok = 1;
+  }
+  if (why) {
+    *why = reason;
+  }
+  return ok;
+}
+
+extern "C" int native_ufs_log_write(uint64_t rel, uint32_t blocks, const void *src)
+{
+  if (!gLogOpen || !gBlockMedia || !src || blocks == 0) {
+    return 0;
+  }
+  if (rel >= gLogBlocks || blocks > gLogBlocks - rel) {
+    native_mtkufs_log_errors = native_mtkufs_log_errors + 1;
+    return 0;
+  }
+  while (blocks) {
+    const uint32_t chunk = blocks > kDataBytes / 4096
+        ? static_cast<uint32_t>(kDataBytes / 4096) : blocks;
+    if (!gBlockMedia->logWriteBlocks(gLogFirstLba + rel, chunk, src)) {
+      native_mtkufs_log_errors = native_mtkufs_log_errors + 1;
+      return 0;
+    }
+    src = static_cast<const uint8_t *>(src) + static_cast<uint64_t>(chunk) * 4096ULL;
+    rel += chunk;
+    blocks -= chunk;
+  }
+  native_mtkufs_log_writes = native_mtkufs_log_writes + 1;
+  return 1;
+}
+
+extern "C" int native_ufs_log_sync(void)
+{
+  if (!gLogOpen || !gBlockMedia) {
+    return 0;
+  }
+  return gBlockMedia->syncDeviceCache() ? 1 : 0;
+}
+
+// Panic fast path: take the UTP gate with TryLock so a dead or wedged owner can
+// never deadlock the panic CPU.  Once held, writeDeviceBlocks/syncDeviceCache
+// bypass the gate for the rest of the panic flush.
+extern "C" int native_ufs_log_panic(void)
+{
+  if (gLogPanicHeld) {
+    return 1;
+  }
+  if (!gLogOpen || !gBlockMedia || !gUtpGate) {
+    return 0;
+  }
+  if (!IOLockTryLock(gUtpGate)) {
+    return 0;
+  }
+  gUtpGateSince = mach_absolute_time();
+  gUtpGateOwner = thread_tid(current_thread());
+  gLogPanicHeld = 1;
+  return 1;
 }
 
 bool NativeMtkUfs::proveLbaZero()
@@ -3024,6 +3131,10 @@ bool nameIsXnu(const uint8_t *utf16)
 bool NativeMtkUfs::selectXnuLayout()
 {
   gUnixnuVerified = false;
+  gLogOpen = false;
+  kLogWindowFirstLba = 0;
+  kLogWindowBlocks = 0;
+  kLogWindowLastLba = 0;
   if (deviceBlockSize != 4096 || deviceCapacityBlocks <= kXnuLastLba) {
     kprintf("NativeMtkUfs: xnu: unexpected LU2 geometry block=%u blocks=%llu, xnu layout refused\n",
             deviceBlockSize, static_cast<unsigned long long>(deviceCapacityBlocks));
@@ -3108,11 +3219,13 @@ bool NativeMtkUfs::selectXnuLayout()
     kprintf("NativeMtkUfs: xnu: manifest entry count %u rejected\n", count);
     return false;
   }
-  // realme P3: the SHNGROOT manifest also carries Collection, App, Log and
-  // Export regions; none of them is published or written here.
-  UnixnuRegion regions[2] = {
+  // The SHNGROOT manifest also carries Collection, App, Log and Export.
+  // OS and SystemOS are read-only APFS containers; Log (flags bit 1) is the
+  // only writable window published later through native_ufs_log_open().
+  UnixnuRegion regions[3] = {
     {"OS", 1U, false, 0, 0},
     {"SystemOS", 1U, false, 0, 0},
+    {"Log", 2U, false, 0, 0},
   };
   for (uint32_t i = 0; i < count; ++i) {
     const uint8_t *e = gUnixnuManifest + 24 + 128U * i;
@@ -3142,8 +3255,8 @@ bool NativeMtkUfs::selectXnuLayout()
     kprintf("NativeMtkUfs: xnu: manifest has no OS region, xnu layout refused\n");
     return false;
   }
-  for (unsigned a = 0; a < 2; ++a) {
-    for (unsigned b = a + 1; b < 2; ++b) {
+  for (unsigned a = 0; a < 3; ++a) {
+    for (unsigned b = a + 1; b < 3; ++b) {
       if (regions[a].found && regions[b].found &&
           regions[a].offset < regions[b].offset + regions[b].size &&
           regions[b].offset < regions[a].offset + regions[a].size) {
@@ -3174,9 +3287,9 @@ bool NativeMtkUfs::selectXnuLayout()
     containerBlocks[k] = getLe64(gUnixnuProbe + 0x28);
   }
 
-  // 4. Commit.  Read-only: only the OS container window is published.  The
-  // SystemOS region is recorded for a later, separately verified step; no
-  // Data/Log/Export/App window exists in this port.
+  // 4. Commit.  Only the OS container window is published as a block device.
+  // The SystemOS region is recorded for a later, separately verified step;
+  // the Log region is recorded only for the bounded boot-log writer.
   windowBaseLba = kXnuFirstLba + regions[0].offset / 4096ULL;
   deviceBlocks = containerBlocks[0];
   mediaSectors = (deviceBlocks * 4096ULL) / 512ULL;
@@ -3185,18 +3298,25 @@ bool NativeMtkUfs::selectXnuLayout()
     kCryptexWindowBaseLba = kXnuFirstLba + regions[1].offset / 4096ULL;
     kCryptexWindowBlocks = containerBlocks[1];
   }
+  if (regions[2].found && regions[2].size >= 2ULL * 4096ULL) {
+    kLogWindowFirstLba = kXnuFirstLba + regions[2].offset / 4096ULL;
+    kLogWindowBlocks = regions[2].size / 4096ULL;
+    kLogWindowLastLba = kLogWindowFirstLba + kLogWindowBlocks - 1ULL;
+  }
   gUnixnuVerified = true;
   kprintf("NativeMtkUfs: xnu layout verified: OS lba=%llu blocks=%llu, SystemOS lba=%llu "
-          "blocks=%llu (not published)\n",
+          "blocks=%llu (not published), Log lba=%llu blocks=%llu\n",
           static_cast<unsigned long long>(windowBaseLba), static_cast<unsigned long long>(deviceBlocks),
           static_cast<unsigned long long>(kCryptexWindowBaseLba),
-          static_cast<unsigned long long>(kCryptexWindowBlocks));
+          static_cast<unsigned long long>(kCryptexWindowBlocks),
+          static_cast<unsigned long long>(kLogWindowFirstLba),
+          static_cast<unsigned long long>(kLogWindowBlocks));
   return true;
 }
 
 bool NativeMtkUfs::start(IOService *provider)
 {
-  kprintf("NativeMtkUfs: REALME-P3 start (xnu layout; read-only OS window)\n");
+  kprintf("NativeMtkUfs: REALME-P3 start (xnu layout; read-only OS + Log window)\n");
   if (secondaryWindow) {
     return IOService::start(provider);
   }

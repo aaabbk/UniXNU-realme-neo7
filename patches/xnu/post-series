@@ -5,3 +5,7 @@ realme-neo7-ramoops-console.patch
 # Realme Neo7 CMD-mode DSI boot console for the UniXNU XNU kernel:
 # early video console acquire, BSS glyph grid, ML6989 inherited scanout push.
 realme-neo7-console-display.patch
+
+# Persistent XNU boot log on the xnu partition SHNGROOT "Log" region:
+# NativeMtkUfs native_ufs_log_* window + console/msgbuf/panic writer.
+realme-neo7-bootlog-logblock.patch
