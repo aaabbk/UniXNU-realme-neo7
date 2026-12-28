@@ -6,9 +6,6 @@ name: uefi-fd
 # XNU kernel, payload or boot image.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - .github/workflows/uefi-fd.yml
 
 permissions:
   contents: read
