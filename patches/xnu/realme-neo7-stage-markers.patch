@@ -1,10 +1,81 @@
+diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
+--- a/iokit/Kernel/IOLib.cpp
++++ b/iokit/Kernel/IOLib.cpp
+@@ -62,6 +62,10 @@
+ #include <os/log_private.h>
+ #include <sys/msgbuf.h>
+ #include <console/serial_protos.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <string.h>
++#endif
+ 
+ #if IOKITSTATS
+ 
+@@ -1514,9 +1518,43 @@
+ 	_IOLogv(format, ap, caller);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++static bool
++realme_neo7_magazine_log(const char *format, va_list ap)
++{
++	if (format == nullptr) {
++		return false;
++	}
++	if (strnstr(format, "magazine", strlen(format)) != nullptr) {
++		return true;
++	}
++	/* 24B156 AppleImage4 normally passes a preformatted third string to IOLog.
++	 * Its allocation-failure path uses IOLogv with the original format above. */
++	const bool prefixed = strcmp(format, "%s:%s%s\n") == 0;
++	if (!prefixed && strcmp(format, "%s") != 0 && strcmp(format, "%s\n") != 0) {
++		return false;
++	}
++	va_list args;
++	va_copy(args, ap);
++	if (prefixed) {
++		(void)va_arg(args, const char *);
++		(void)va_arg(args, const char *);
++	}
++	const char *message = va_arg(args, const char *);
++	va_end(args);
++	return message != nullptr && strnstr(message, "magazine", strlen(message)) != nullptr;
++}
++#endif
++
+ void
+ _IOLogv(const char *format, va_list ap, void *caller)
+ {
++#if DEVELOPMENT || DEBUG
++	const bool traceMagazine = realme_neo7_magazine_log(format, ap);
++	if (traceMagazine) {
++		realme_neo7_ramoops_mark("LG+\n");
++	}
++#endif
+ 	va_list ap2;
+ 	struct console_printbuf_state info_data;
+ 	console_printbuf_state_init(&info_data, TRUE, TRUE);
+@@ -1538,6 +1576,11 @@
+ 	assertf(ml_get_interrupts_enabled() || ml_is_quiescing() ||
+ 	    debug_mode_active() || !gCPUsRunning,
+ 	    "IOLog called with interrupts disabled");
++#if DEVELOPMENT || DEBUG
++	if (traceMagazine) {
++		realme_neo7_ramoops_mark("LG-\n");
++	}
++#endif
+ }
+ 
+ #if !__LP64__
 diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
 --- a/iokit/Kernel/IONVRAM.cpp
 +++ b/iokit/Kernel/IONVRAM.cpp
-@@ -38,6 +38,10 @@
+@@ -38,6 +38,11 @@
  #include <IOKit/IOKitKeysPrivate.h>
  #include <IOKit/IOBSD.h>
  #include <kern/debug.h>
++#include "RealmeNeo7DvdiTrace.h"
 +#if DEVELOPMENT || DEBUG
 +#include <kern/realme_neo7_ramoops.h>
 +#include <string.h>
@@ -12,7 +83,71 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  #include <os/system_event_log.h>
  #include <pexpert/boot.h>
  #include <sys/csr.h>
-@@ -1902,12 +1906,31 @@
+@@ -502,6 +507,7 @@
+ static bool
+ parseVariableName(const char *key, uuid_t *guidResult, const char **nameResult)
+ {
++	REALME_NEO7_DVDI(key, 'X');
+ 	uuid_string_t temp    = {0};
+ 	size_t        keyLen  = strlen(key);
+ 	bool          ok      = false;
+@@ -532,6 +538,7 @@
+ static bool
+ parseVariableName(const OSSymbol *key, uuid_t *guidResult, const char **nameResult)
+ {
++	REALME_NEO7_DVDI(key, 'X');
+ 	return parseVariableName(key->getCStringNoCopy(), guidResult, nameResult);
+ }
+ 
+@@ -771,6 +778,7 @@
+ static OSSharedPtr<const OSSymbol>
+ keyWithGuidAndCString(const uuid_t guid, const char * cstring)
+ {
++	REALME_NEO7_DVDI(cstring, 'Y');
+ 	size_t                      length;
+ 	OSSharedPtr<const OSSymbol> symbolObj;
+ 	char                        *canonicalString;
+@@ -1196,6 +1204,7 @@
+ OSPtr<OSObject>
+ IODTNVRAMVariables::copyProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'B');
+ 	if (_provider && !skipKey(aKey)) {
+ 		DEBUG_INFO("aKey=%s\n", aKey->getCStringNoCopy());
+ 
+@@ -1208,6 +1217,7 @@
+ OSObject *
+ IODTNVRAMVariables::getProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'V');
+ 	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
+ 
+ 	return theObject.get();
+@@ -1836,6 +1846,7 @@
+ OSSharedPtr<OSObject>
+ IODTNVRAM::copyPropertyWithGUIDAndName(const uuid_t guid, const char *name) const
+ {
++	REALME_NEO7_DVDI(name, 'A');
+ 	OSSharedPtr<const OSSymbol> canonicalKey;
+ 	OSSharedPtr<OSObject>       theObject;
+ 	uuid_t                      newGuid;
+@@ -1875,6 +1886,7 @@
+ OSSharedPtr<OSObject>
+ IODTNVRAM::copyProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'Q');
+ 	const char            *variableName;
+ 	uuid_t                varGuid;
+ 
+@@ -1891,6 +1903,7 @@
+ OSSharedPtr<OSObject>
+ IODTNVRAM::copyProperty(const char *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'Q');
+ 	OSSharedPtr<const OSSymbol> keySymbol;
+ 	OSSharedPtr<OSObject>       theObject;
+ 
+@@ -1902,12 +1915,32 @@
  	return theObject;
  }
  
@@ -27,6 +162,7 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  OSObject *
  IODTNVRAM::getProperty(const OSSymbol *aKey) const
  {
++	REALME_NEO7_DVDI(aKey, 'N');
 +#if DEVELOPMENT || DEBUG
 +	const bool trace = aKey != nullptr && isDvdiKey(aKey->getCStringNoCopy());
 +	if (trace) {
@@ -44,10 +180,11 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  
  	return theObject.get();
  }
-@@ -1915,9 +1938,20 @@
+@@ -1915,9 +1948,21 @@
  OSObject *
  IODTNVRAM::getProperty(const char *aKey) const
  {
++	REALME_NEO7_DVDI(aKey, 'N');
 +#if DEVELOPMENT || DEBUG
 +	const bool trace = isDvdiKey(aKey);
 +	if (trace) {
@@ -65,6 +202,248 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  
  	return theObject.get();
  }
+diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
+--- a/iokit/Kernel/IORegistryEntry.cpp
++++ b/iokit/Kernel/IORegistryEntry.cpp
+@@ -40,6 +40,7 @@
+ #include <machine/atomic.h>
+ 
+ #include "IOKitKernelInternal.h"
++#include "RealmeNeo7DvdiTrace.h"
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+@@ -480,6 +481,7 @@
+ OSObject *                                                              \
+ IORegistryEntry::copyProperty( type * aKey) constant                    \
+ {                                                                       \
++    REALME_NEO7_DVDI(aKey, 'C');                                        \
+     OSObject *	obj;                                                    \
+                                                                         \
+     PLOCK;                                                              \
+@@ -497,6 +499,7 @@
+ 	                      const IORegistryPlane * plane, \
+ 	                      IOOptionBits            options ) constant \
+ { \
++    REALME_NEO7_DVDI(aKey, 'T'); \
+     OSObject * obj = getProperty( aKey ); \
+     \
+     if ( (NULL == obj) && plane && (options & kIORegistryIterateRecursively) ) { \
+@@ -521,6 +524,7 @@
+ 	                      const IORegistryPlane * plane, \
+ 	                      IOOptionBits            options ) constant \
+ { \
++    REALME_NEO7_DVDI(aKey, 'U'); \
+     OSObject * obj = copyProperty( aKey ); \
+     \
+     if ( (NULL == obj) && plane && (options & kIORegistryIterateRecursively) ) { \
+@@ -602,18 +606,21 @@
+ bool
+ IORegistryEntry::propertyExists(const OSSymbol * aKey)
+ {
++	REALME_NEO7_DVDI(aKey, 'E');
+ 	return NULL != getProperty(aKey);
+ }
+ 
+ bool
+ IORegistryEntry::propertyExists(const OSString * aKey)
+ {
++	REALME_NEO7_DVDI(aKey, 'E');
+ 	return NULL != getProperty(aKey);
+ }
+ 
+ bool
+ IORegistryEntry::propertyExists(const char * aKey)
+ {
++	REALME_NEO7_DVDI(aKey, 'E');
+ 	return NULL != getProperty(aKey);
+ }
+ 
+@@ -622,6 +629,7 @@
+ IORegistryEntry::propertyHasValue(const OSSymbol * aKey,
+     const OSObject * value)
+ {
++	REALME_NEO7_DVDI(aKey, 'H');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -635,6 +643,7 @@
+ IORegistryEntry::propertyHasValue(const OSString * aKey,
+     const OSObject * value)
+ {
++	REALME_NEO7_DVDI(aKey, 'H');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -648,6 +657,7 @@
+ IORegistryEntry::propertyHasValue(const char * aKey,
+     const OSObject * value)
+ {
++	REALME_NEO7_DVDI(aKey, 'H');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -663,6 +673,7 @@
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'F');
+ 	return NULL != getProperty(aKey, plane, options);
+ }
+ 
+@@ -671,6 +682,7 @@
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'F');
+ 	return NULL != getProperty(aKey, plane, options);
+ }
+ bool
+@@ -678,6 +690,7 @@
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'F');
+ 	return NULL != getProperty(aKey, plane, options);
+ }
+ 
+@@ -688,6 +701,7 @@
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'J');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -703,6 +717,7 @@
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'J');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -718,6 +733,7 @@
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'J');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -731,6 +747,7 @@
+ OSObject *
+ IORegistryEntry::getProperty( const OSSymbol * aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'G');
+ 	OSObject * obj;
+ 
+ 	PLOCK;
+@@ -825,6 +842,7 @@
+ OSObject *
+ IORegistryEntry::getProperty( const OSString * aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'G');
+ 	const OSSymbol * tmpKey = OSSymbol::withString( aKey );
+ 	OSObject * obj = getProperty( tmpKey );
+ 
+@@ -835,6 +853,7 @@
+ OSObject *
+ IORegistryEntry::getProperty( const char * aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'G');
+ 	const OSSymbol * tmpKey = OSSymbol::withCString( aKey );
+ 	OSObject * obj = getProperty( tmpKey );
+ 
+diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -59,6 +59,9 @@
+ #include <IOKit/IOCPU.h>
+ #include <Exclaves/Exclaves.h>
+ #include <kern/cs_blobs.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <mach/sync_policy.h>
+ #include <mach/thread_info.h>
+ #include <machine/atomic.h>
+@@ -6820,6 +6823,11 @@
+ IOService::waitForMatchingService( OSDictionary * matching,
+     uint64_t timeout)
+ {
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("W+\n");
++	}
++#endif
+ 	return IOService::waitForMatchingServiceWithToken(matching, timeout, NULL);
+ }
+ 
+@@ -6827,6 +6835,11 @@
+ IOService::waitForService( OSDictionary * matching,
+     mach_timespec_t * timeout )
+ {
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("WS+\n");
++	}
++#endif
+ 	IOService * result;
+ 	uint64_t    timeoutNS;
+ 
+diff --git a/iokit/Kernel/RealmeNeo7DvdiTrace.h b/iokit/Kernel/RealmeNeo7DvdiTrace.h
+new file mode 100644
+--- /dev/null
++++ b/iokit/Kernel/RealmeNeo7DvdiTrace.h
+@@ -0,0 +1,47 @@
++#ifndef REALME_NEO7_DVDI_TRACE_H
++#define REALME_NEO7_DVDI_TRACE_H
++
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <libkern/c++/OSSymbol.h>
++#include <string.h>
++
++/* Only keys containing "dvdi". Never log the key or value.
++ * Suffix: 1 = OSSymbol, 2 = OSString, 3 = C string; +/- = entry/scope exit.
++ * Registry: G/C get/copy, T/U get/copy with plane, E/H exists/hasValue,
++ * F/J exists/hasValue with plane. NVRAM: N/Q get/copy, V/B variables get/copy,
++ * X parse name, A copy by GUID and name, Y build canonical key.
++ * Scope exit covers early returns and local smart-pointer cleanup. */
++class RealmeNeo7DvdiTrace final {
++	char code[5];
++
++	RealmeNeo7DvdiTrace(const char *key, char op, char kind) : code{op, kind, '+', '\n', '\0'}
++	{
++		if (key != nullptr && strnstr(key, "dvdi", strlen(key)) != nullptr) {
++			realme_neo7_ramoops_mark(code);
++		} else {
++			code[0] = '\0';
++		}
++	}
++
++public:
++	RealmeNeo7DvdiTrace(const OSSymbol *key, char op) :
++	    RealmeNeo7DvdiTrace(key ? key->getCStringNoCopy() : nullptr, op, '1') {}
++	RealmeNeo7DvdiTrace(const OSString *key, char op) :
++	    RealmeNeo7DvdiTrace(key ? key->getCStringNoCopy() : nullptr, op, '2') {}
++	RealmeNeo7DvdiTrace(const char *key, char op) : RealmeNeo7DvdiTrace(key, op, '3') {}
++
++	~RealmeNeo7DvdiTrace()
++	{
++		if (code[0] != '\0') {
++			code[2] = '-';
++			realme_neo7_ramoops_mark(code);
++		}
++	}
++};
++
++#define REALME_NEO7_DVDI(key, op) RealmeNeo7DvdiTrace realmeDvdiTrace(key, op)
++#else
++#define REALME_NEO7_DVDI(key, op) ((void)0)
++#endif
++#endif
 diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
 --- a/libkern/c++/OSKext.cpp
 +++ b/libkern/c++/OSKext.cpp
@@ -139,7 +518,7 @@ diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
 diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 --- a/osfmk/kern/realme_neo7_ramoops.h
 +++ b/osfmk/kern/realme_neo7_ramoops.h
-@@ -5,6 +5,20 @@
+@@ -5,6 +5,21 @@
   * Mirror the XNU console into the pmsg DBGC ring that UEFI already uses, so a
   * reboot can read XNU and UEFI text without touching the Android console zone.
   */
@@ -154,6 +533,7 @@ diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 +#if DEVELOPMENT || DEBUG
 +void realme_neo7_ramoops_mark(const char *text);
 +void realme_neo7_trace_image4_random(bool enable);
++bool realme_neo7_is_image4_start_thread(void);
 +#endif
 +
 +#ifdef __cplusplus
@@ -208,7 +588,7 @@ diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
  
  static struct cckprng_ctx *prng_ctx;
  
-@@ -366,12 +371,40 @@
+@@ -366,12 +371,46 @@
  	prng_funcs.initgen(prng_ctx, cpu);
  }
  
@@ -221,6 +601,13 @@ diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
 +{
 +	os_atomic_store(&image4_start_thread, enable ? current_thread() : THREAD_NULL, relaxed);
 +}
++
++bool
++realme_neo7_is_image4_start_thread(void)
++{
++	thread_t start_thread = os_atomic_load(&image4_start_thread, relaxed);
++	return __improbable(start_thread != THREAD_NULL) && start_thread == current_thread();
++}
 +#endif
 +
  /* export good random numbers to the rest of the kernel */
@@ -228,8 +615,7 @@ diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
  read_random(void * buffer, u_int numbytes)
  {
 +#if DEVELOPMENT || DEBUG
-+	thread_t start_thread = os_atomic_load(&image4_start_thread, relaxed);
-+	const bool trace = __improbable(start_thread != THREAD_NULL) && start_thread == current_thread();
++	const bool trace = realme_neo7_is_image4_start_thread();
 +	if (trace) {
 +		realme_neo7_ramoops_mark("R+\n");
 +	}
