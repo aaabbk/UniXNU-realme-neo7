@@ -15,6 +15,13 @@ software IOAESAccelerator port from the dting 24B156 bring-up:
   `configs/realme-neo7_defconfig` force-loads it through
   `CONFIG_XNU_EXTRA_LD_ARCHIVES`; `CONFIG_XNU_NATIVE_AES` stays unset because
   the UniXNU SoftwareAES component binds the 24A446 layout.
+- LLVM: the standalone 19.1.7 download stays for llvm-nm/llvm-ar (official
+  LLVM 20+ ships only macOS-ARM64, and the
+  `sctg-development/macos-x86_64-toolchain` archive carries only
+  libclang/libLLVM with no `bin/`). `build-native-aes.py` now prefers Xcode
+  26.6's own `llvm-objcopy` (LLVM 21, found through `xcrun --find`) for the
+  Mach-O `--remove-section`/`--globalize-symbol` edit and falls back to the
+  direct object edit when the tool is missing or rejects the options.
 - Run `52519510442` reached `archive-10-build-fileset-reference` and failed in
   the RELEASE fileset reference link: `_realme_native_aes_probe` was undefined
   (referenced through the ptrauth `auth_ptr` of the `if (&...)` guard) because

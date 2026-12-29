@@ -152,6 +152,25 @@ def build_software_aes_bindings(abi_path, obj_path, out_dir, triple):
 CONSTRUCTOR = '__GLOBAL__sub_I_NativeAES27.cpp'
 
 
+def find_xcode_objcopy():
+    """Return Xcode's llvm-objcopy (LLVM 21 in Xcode 26) when present.
+
+    The standalone LLVM 19.1.7 the CI downloads rejects the Mach-O
+    --remove-section/--globalize-symbol options; LLVM 20 added them. Xcode
+    26.6's toolchain carries LLVM 21, so prefer that tool and fall back to the
+    direct Mach-O edit when xcrun cannot find it or the command fails.
+    """
+    try:
+        found = subprocess.run(['xcrun', '--find', 'llvm-objcopy'],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except FileNotFoundError:
+        return None
+    path = found.stdout.strip()
+    if found.returncode == 0 and path and Path(path).is_file():
+        return path
+    return None
+
+
 def defer_mod_init(source, destination):
     """Drop the __DATA,__mod_init_func pointer and globalize the constructor.
 
@@ -222,7 +241,21 @@ for source in SOURCES:
         # OSlibkernInit() runs the kernel's __mod_init_func entries, so the
         # pointer must go; the probe calls the constructor after preModLoad.
         late = destination.with_suffix('.late.o')
-        defer_mod_init(destination, late)
+        objcopy = find_xcode_objcopy()
+        if objcopy:
+            result = subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
+                                     f'--globalize-symbol={CONSTRUCTOR}',
+                                     str(destination), str(late)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            (OUT / 'objcopy.log').write_text(f'{objcopy}\n{result.stdout}')
+            if result.returncode or not late.is_file():
+                print('NativeAES: xcrun llvm-objcopy rejected the Mach-O options; editing directly')
+                defer_mod_init(destination, late)
+            else:
+                print(f'NativeAES: mod_init dropped with {objcopy}')
+        else:
+            print('NativeAES: xcrun llvm-objcopy unavailable; editing the Mach-O object directly')
+            defer_mod_init(destination, late)
         destination = late
     objects.append(destination)
     print(f'NativeAES: {source.name} compiled for {TRIPLE}')
