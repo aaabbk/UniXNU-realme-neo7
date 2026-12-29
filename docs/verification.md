@@ -1,5 +1,35 @@
 # Verification record
 
+**State (2026-12-29, pending CI/device test):** the device repository carries the
+software IOAESAccelerator port from the dting 24B156 bring-up:
+
+- `drivers/NativeAES/OriginalAESABI27.h`, `NativeAES27.cpp`, `NativeAESProbe27.cpp`
+  and `configs/software-aes-24B156.json` (kernelcache `f6f31ac4...`, collection
+  slide `0x1f000000000`, vtable `0xfffffe00082f3f80`, instance size `0x120`,
+  181 slots) are copied from dting commit `54b7cd5` and kept with their SPDX
+  headers.
+- `scripts/build-native-aes.py` compiles both sources with the XNU
+  `IOPlatformExpert.cpp` compile record, binds the original
+  IOCryptoAcceleratorFamily methods and vtable from the ABI fixture, defers the
+  C++ metaclass constructor, and writes `build/native-aes/libNativeAES.a`.
+  `configs/realme-neo7_defconfig` force-loads it through
+  `CONFIG_XNU_EXTRA_LD_ARCHIVES`; `CONFIG_XNU_NATIVE_AES` stays unset because
+  the UniXNU SoftwareAES component binds the 24A446 layout.
+- `patches/xnu/realme-neo7-native-aes.patch` (post-series) starts the probe
+  thread right after `machine_lockdown()` and before `PE_lockdown_iokit()`, with
+  a `bsd_autoconf()` retry. The probe loads
+  `com.apple.iokit.IOCryptoAcceleratorFamily` with bounded retries and registers
+  `NativeAES` on `IOResources`.
+- The 2026-12-29 `pmsg-ramoops-0` (8,193 B, SHA-256 `c10f8ee0...`) passes
+  corecrypto and iBoot and stops after the AppleImage4 magazine nonce-slot
+  failures with no AMFI or `bsd_init` output. UniXNU's security guide states
+  AppleImage4 waits for an `IOAESAccelerator` service during boot; this port
+  targets that wait.
+- The patch applies on a local replay of the full arch/soc/device/OS/post
+  series (including the CI-added `zzz-boot-progress.patch`). The build script is
+  macOS-only and has not been run here; no new CI run or hardware result is
+  claimed in this section yet.
+
 **State (2026-12-28, pending CI/device test):** the device repository carries three
 post-OS XNU patches for the realme Neo7 UniXNU route:
 

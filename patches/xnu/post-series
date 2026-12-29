@@ -19,3 +19,9 @@ realme-neo7-bootlog-logblock.patch
 # Early IRQ fix: clear firmware GIC Group 1 enable before fiq_context_init,
 # guard sleh_irq's NULL interrupt_handler, and log handler installation.
 realme-neo7-early-irq-gic-handoff.patch
+
+# Software IOAESAccelerator provider: start the NativeAES probe thread before
+# IOKit matching so AppleImage4's start finds the service it waits for, with a
+# bsd_autoconf retry. The driver is drivers/NativeAES (24B156 binding) built by
+# scripts/build-native-aes.py and force-loaded by realme-neo7_defconfig.
+realme-neo7-native-aes.patch

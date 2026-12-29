@@ -21,9 +21,13 @@ kit = "realme-neo7"
 page_size = 16384
 
 [components]
-# First list: bring-up entry only. SoftwareAES and RamBlock are deferred until the
-# iPadOS 27 original-kernelcache bindings for IOAESAccelerator and
-# IOBlockStorageDevice are measured; they otherwise cannot link on arm64e.
+# First list: bring-up entry only. RamBlock is deferred until the iPadOS 27
+# original-kernelcache binding for IOBlockStorageDevice is measured; it cannot
+# link on arm64e without it. The software IOAESAccelerator is not the UniXNU
+# SoftwareAES component (that one binds the 24A446 layout): it is the device
+# driver in drivers/NativeAES, built by build-native-aes.py against the measured
+# 24B156 class layout and force-loaded by realme-neo7_defconfig, because
+# AppleImage4 waits for an IOAESAccelerator service during boot.
 # No storage/display/input/GPU components yet (M4/M5).
 include = [
   "ArmDTPlatform",
@@ -49,6 +53,7 @@ archives = [
   "component:AppleKeyStoreState",
   "build-link-stubs.py",
   "build-native-mtk-ufs.py",
+  "build-native-aes.py",
   "build-fileset-reference.py --tree .",
 ]
 config_fragments = ["arch:configs/common.config", "soc:configs/mt6989.config", "os:configs/ipados.config"]
