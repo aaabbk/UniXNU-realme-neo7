@@ -15,6 +15,13 @@ software IOAESAccelerator port from the dting 24B156 bring-up:
   `configs/realme-neo7_defconfig` force-loads it through
   `CONFIG_XNU_EXTRA_LD_ARCHIVES`; `CONFIG_XNU_NATIVE_AES` stays unset because
   the UniXNU SoftwareAES component binds the 24A446 layout.
+- Run `52519510442` reached `archive-10-build-fileset-reference` and failed in
+  the RELEASE fileset reference link: `_realme_native_aes_probe` was undefined
+  (referenced through the ptrauth `auth_ptr` of the `if (&...)` guard) because
+  that reference build links without the driver archive. The startup and
+  `bsd_autoconf` calls are now inside `#if DEVELOPMENT || DEBUG`, as the dting
+  late probe is; the DEVELOPMENT kernel links the force-loaded archive, so the
+  probe still runs there.
 - Run `52492410647` attempt 2 failed in `archive-09-build-native-aes`: the CI's
   LLVM 19.1.7 `llvm-objcopy` rejects `--remove-section`/`--globalize-symbol` for
   Mach-O (both C++ sources had compiled). The script now zeroes the

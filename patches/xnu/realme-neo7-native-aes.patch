@@ -1,30 +1,33 @@
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
-index 5bc65a1..9b3ee90 100644
+index 5bc65a1..780e54e 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1323,6 +1323,17 @@ bsd_autoconf(void)
+@@ -1322,6 +1322,20 @@ bsd_autoconf(void)
+ 	 */
  	extern void native_legacy_display_late_probe(void);
  	native_legacy_display_late_probe();
- #endif
++#endif
 +	/*
 +	 * Late retry for the software IOAESAccelerator provider; the startup
 +	 * hook starts it before IOKit matching, and this call is a no-op once
-+	 * it registered.
++	 * it registered. DEVELOPMENT only, like the startup call: the RELEASE
++	 * fileset reference links without the driver archive.
 +	 */
++#if DEVELOPMENT || DEBUG
 +	{
 +		extern void realme_native_aes_probe(void) __attribute__((weak_import));
 +		if (&realme_native_aes_probe) {
 +			realme_native_aes_probe();
 +		}
 +	}
+ #endif
  	return result;
  }
- 
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 33eb027..6e18a59 100644
+index 33eb027..c6b19bb 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
-@@ -897,6 +897,19 @@ kernel_bootstrap_thread(void)
+@@ -897,6 +897,22 @@ kernel_bootstrap_thread(void)
  	kernel_bootstrap_log("machine_lockdown");
  	machine_lockdown();
  
@@ -32,14 +35,17 @@ index 33eb027..6e18a59 100644
 +	 * The software IOAESAccelerator provider must exist before AppleImage4
 +	 * starts: its start waits for that service during IOKit matching.
 +	 * Start the probe thread here so it can register before or while the
-+	 * matching thread runs.
++	 * matching thread runs. The RELEASE fileset reference links without the
++	 * driver archive, so the weak_import reference is DEVELOPMENT only.
 +	 */
++#if DEVELOPMENT || DEBUG
 +	{
 +		extern void realme_native_aes_probe(void) __attribute__((weak_import));
 +		if (&realme_native_aes_probe) {
 +			realme_native_aes_probe();
 +		}
 +	}
++#endif
 +
  #ifdef CONFIG_XNUPOST
  	kern_return_t result = kernel_list_tests();
