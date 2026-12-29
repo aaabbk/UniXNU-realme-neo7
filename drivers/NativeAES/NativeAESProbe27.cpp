@@ -8,6 +8,9 @@
 #include <libkern/c++/OSMetaClass.h>
 #include <libkern/OSKextLib.h>
 #include <kern/thread.h>
+#if DEVELOPMENT || DEBUG
+#include <kern/realme_neo7_ramoops.h>
+#endif
 #include <mach/kmod.h>
 
 extern "C" {
@@ -32,6 +35,9 @@ void fail(int step)
 
 void worker(void *, wait_result_t)
 {
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("Pw\n");
+#endif
   /* The probe may run before IOKit matching has started the crypto family.
    * Wait for it in bounded steps; AppleImage4's start waits for the service. */
   OSReturn loaded = kOSReturnError;
@@ -40,9 +46,21 @@ void worker(void *, wait_result_t)
     if (native_aes_probe_state == 1) {
       thread_terminate(current_thread());
     }
+#if DEVELOPMENT || DEBUG
+    if (attempt == 0) realme_neo7_ramoops_mark("PL+\n");
+#endif
     loaded = OSKextLoadKextWithIdentifier("com.apple.iokit.IOCryptoAcceleratorFamily");
+#if DEVELOPMENT || DEBUG
+    if (attempt == 0) realme_neo7_ramoops_mark("PL-\n");
+#endif
     if (loaded == kOSReturnSuccess || loaded == kOSKextReturnStartStopError) break;
+#if DEVELOPMENT || DEBUG
+    if (attempt == 0) realme_neo7_ramoops_mark("PS+\n");
+#endif
     IOSleep(50);
+#if DEVELOPMENT || DEBUG
+    if (attempt == 0) realme_neo7_ramoops_mark("PS-\n");
+#endif
   }
   if (loaded != kOSReturnSuccess && loaded != kOSKextReturnStartStopError) fail(1);
   void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
@@ -65,20 +83,38 @@ void worker(void *, wait_result_t)
 
 extern "C" void realme_native_aes_probe(void)
 {
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("P+\n");
+#endif
   if (native_aes_probe_state == 1) {
+#if DEVELOPMENT || DEBUG
+    realme_neo7_ramoops_mark("P1\n");
+#endif
     return;
   }
   /* The boot calls are serialized on the startup thread; -100 marks a live
    * worker so a second call cannot register a duplicate provider. */
   int expected = 0;
   if (!__sync_bool_compare_and_swap(&native_aes_probe_state, expected, -100)) {
+#if DEVELOPMENT || DEBUG
+    realme_neo7_ramoops_mark("P2\n");
+#endif
     return;
   }
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("Pc\n");
+#endif
   IOLog("NativeAES: probe start\n");
   thread_t thread = nullptr;
   if (kernel_thread_start(worker, nullptr, &thread) == KERN_SUCCESS) {
+#if DEVELOPMENT || DEBUG
+    realme_neo7_ramoops_mark("Pt\n");
+#endif
     thread_deallocate(thread);
   } else {
+#if DEVELOPMENT || DEBUG
+    realme_neo7_ramoops_mark("Pe\n");
+#endif
     native_aes_probe_state = -7;
   }
 }

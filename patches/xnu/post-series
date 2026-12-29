@@ -25,3 +25,7 @@ realme-neo7-early-irq-gic-handoff.patch
 # bsd_autoconf retry. The driver is drivers/NativeAES (24B156 binding) built by
 # scripts/build-native-aes.py and force-loaded by realme-neo7_defconfig.
 realme-neo7-native-aes.patch
+
+# DEVELOPMENT/DEBUG: trace AppleImage4 startup and the NativeAES probe directly
+# in the ramoops pmsg ring, without going through the console.
+realme-neo7-stage-markers.patch

@@ -15,6 +15,9 @@
 #pragma clang diagnostic pop
 #include <corecrypto/cc.h>
 #include <kern/task.h>
+#if DEVELOPMENT || DEBUG
+#include <kern/realme_neo7_ramoops.h>
+#endif
 #include <libkern/crypto/sha2.h>
 
 extern "C" {
@@ -194,11 +197,23 @@ bool NativeAES::start(IOService *provider)
 {
   if (!g_crypto_funcs || !g_crypto_funcs->ccaes_cbc_encrypt || !g_crypto_funcs->ccaes_cbc_decrypt ||
       !IOService::start(provider)) return false;
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("PK+\n");
+#endif
   native_aes_kat_status = knownAnswerTest(this) ? 1 : 2;
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("PK-\n");
+#endif
   if (native_aes_kat_status != 1) return false;
   setProperty("NativeAESSoftwareKeysOnly", true);
   native_aes_registered = 1;
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("PR+\n");
+#endif
   registerService();
+#if DEVELOPMENT || DEBUG
+  realme_neo7_ramoops_mark("PR-\n");
+#endif
   return true;
 }
 

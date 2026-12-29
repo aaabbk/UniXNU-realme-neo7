@@ -1,0 +1,251 @@
+diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
+--- a/iokit/Kernel/IONVRAM.cpp
++++ b/iokit/Kernel/IONVRAM.cpp
+@@ -38,6 +38,10 @@
+ #include <IOKit/IOKitKeysPrivate.h>
+ #include <IOKit/IOBSD.h>
+ #include <kern/debug.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <string.h>
++#endif
+ #include <os/system_event_log.h>
+ #include <pexpert/boot.h>
+ #include <sys/csr.h>
+@@ -1902,12 +1906,31 @@
+ 	return theObject;
+ }
+ 
++#if DEVELOPMENT || DEBUG
++static bool
++isDvdiKey(const char *key)
++{
++	return key != nullptr && strnstr(key, ":krn.dvdi", strlen(key)) != nullptr;
++}
++#endif
++
+ OSObject *
+ IODTNVRAM::getProperty(const OSSymbol *aKey) const
+ {
++#if DEVELOPMENT || DEBUG
++	const bool trace = aKey != nullptr && isDvdiKey(aKey->getCStringNoCopy());
++	if (trace) {
++		realme_neo7_ramoops_mark("D+\n");
++	}
++#endif
+ 	// The shared pointer gets released at the end of the function,
+ 	// and returns a view into theObject.
+ 	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("D-\n");
++	}
++#endif
+ 
+ 	return theObject.get();
+ }
+@@ -1915,9 +1938,20 @@
+ OSObject *
+ IODTNVRAM::getProperty(const char *aKey) const
+ {
++#if DEVELOPMENT || DEBUG
++	const bool trace = isDvdiKey(aKey);
++	if (trace) {
++		realme_neo7_ramoops_mark("D+\n");
++	}
++#endif
+ 	// The shared pointer gets released at the end of the function,
+ 	// and returns a view into theObject.
+ 	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("D-\n");
++	}
++#endif
+ 
+ 	return theObject.get();
+ }
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -71,6 +71,9 @@
+ #include <vm/vm_kern_xnu.h>
+ #include <sys/sysctl.h>
+ #include <kern/task.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <os/cpp_util.h>
+ 
+ #include <libkern/OSKextLibPrivate.h>
+@@ -8513,6 +8516,12 @@
+ 	OSKextLogKextInfo(this, kmod_info->address, kmod_info->size, firehose_tracepoint_code_load);
+ 	result = OSRuntimeInitializeCPP(this);
+ 	if (result == KERN_SUCCESS) {
++#if DEVELOPMENT || DEBUG
++		const bool image4 = strcmp(getIdentifierCString(), "com.apple.security.AppleImage4") == 0;
++		if (image4) {
++			realme_neo7_trace_image4_random(true);
++		}
++#endif
+ #if defined(XNU_SOURCE_CORECRYPTO14)
+ 		if (kmod_info == source_corecrypto14_original()) {
+ 			/* The kernel already started the original corecrypto; share that one result. */
+@@ -8520,6 +8529,12 @@
+ 		} else
+ #endif
+ 		result = startfunc(kmod_info, kmodStartData);
++#if DEVELOPMENT || DEBUG
++		if (image4) {
++			realme_neo7_trace_image4_random(false);
++			realme_neo7_ramoops_mark("K-\n");
++		}
++#endif
+ 	}
+ 
+ 	/* A boot collection component whose start leaves its security policy unregistered names its
+diff --git a/osfmk/kern/Makefile b/osfmk/kern/Makefile
+--- a/osfmk/kern/Makefile
++++ b/osfmk/kern/Makefile
+@@ -139,6 +139,7 @@
+ 
+ XNU_ONLY_EXPORTS = \
+ 	boot_progress.h \
++	realme_neo7_ramoops.h \
+ 	arcade.h \
+ 	btlog.h \
+ 	cpc.h \
+diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
+--- a/osfmk/kern/realme_neo7_ramoops.c
++++ b/osfmk/kern/realme_neo7_ramoops.c
+@@ -100,6 +100,17 @@
+ 	ramoops_char(c);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++/* Bypass the console. Each marker ends in a newline to publish the ring. */
++void
++realme_neo7_ramoops_mark(const char *text)
++{
++	while (*text != '\0') {
++		realme_neo7_ramoops_putc(*text++);
++	}
++}
++#endif
++
+ void
+ realme_neo7_ramoops_init(void)
+ {
+diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
+--- a/osfmk/kern/realme_neo7_ramoops.h
++++ b/osfmk/kern/realme_neo7_ramoops.h
+@@ -5,6 +5,20 @@
+  * Mirror the XNU console into the pmsg DBGC ring that UEFI already uses, so a
+  * reboot can read XNU and UEFI text without touching the Android console zone.
+  */
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
+ void realme_neo7_ramoops_init(void);
+ void realme_neo7_ramoops_putc(char c);
++#if DEVELOPMENT || DEBUG
++void realme_neo7_ramoops_mark(const char *text);
++void realme_neo7_trace_image4_random(bool enable);
++#endif
++
++#ifdef __cplusplus
++}
++#endif
+ #endif
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -84,6 +84,9 @@
+ #include <kern/coalition.h>
+ #include <kern/cpu_number.h>
+ #include <kern/ledger.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <kern/machine.h>
+ #include <kern/processor.h>
+ #include <kern/restartable.h>
+@@ -836,6 +839,9 @@
+ #if CONFIG_MACF
+ 	kernel_bootstrap_log("mac_policy_initmach");
+ 	mac_policy_initmach();
++#if DEVELOPMENT || DEBUG
++	realme_neo7_ramoops_mark("M-\n");
++#endif
+ #if CONFIG_VNGUARD
+ 	kernel_bootstrap_log("vnguard_policy_init");
+ 	vnguard_policy_init();
+@@ -896,6 +902,9 @@
+ 	/* No changes to kernel text and rodata beyond this point. */
+ 	kernel_bootstrap_log("machine_lockdown");
+ 	machine_lockdown();
++#if DEVELOPMENT || DEBUG
++	realme_neo7_ramoops_mark("L-\n");
++#endif
+ 
+ 	/*
+ 	 * The software IOAESAccelerator provider must exist before AppleImage4
+diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -42,6 +42,11 @@
+ #include <corecrypto/cckprng.h>
+ #include <corecrypto/ccsha2.h>
+ #include <corecrypto/cchmac.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <kern/thread.h>
++#include <os/atomic.h>
++#endif
+ 
+ static struct cckprng_ctx *prng_ctx;
+ 
+@@ -366,12 +371,40 @@
+ 	prng_funcs.initgen(prng_ctx, cpu);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++/* Only compare identities while AppleImage4's synchronous start is live. */
++static thread_t image4_start_thread;
++
++void
++realme_neo7_trace_image4_random(bool enable)
++{
++	os_atomic_store(&image4_start_thread, enable ? current_thread() : THREAD_NULL, relaxed);
++}
++#endif
++
+ /* export good random numbers to the rest of the kernel */
+ __mockable void
+ read_random(void * buffer, u_int numbytes)
+ {
++#if DEVELOPMENT || DEBUG
++	thread_t start_thread = os_atomic_load(&image4_start_thread, relaxed);
++	const bool trace = __improbable(start_thread != THREAD_NULL) && start_thread == current_thread();
++	if (trace) {
++		realme_neo7_ramoops_mark("R+\n");
++	}
++#endif
+ 	prng_funcs.refresh(prng_ctx);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("Rf\n");
++	}
++#endif
+ 	read_random_generate(buffer, numbytes);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("R-\n");
++	}
++#endif
+ }
+ 
+ static void
