@@ -1,0 +1,223 @@
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index f146980..84f6603 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -170,6 +170,25 @@ static boolean_t gc_buffers_static = FALSE;
+  */
+ extern int realme_neo7_display_present(void);
+ 
++/* Only scale text on the Neo7 panel. Keep the ISO masks at native size. */
++struct vc_text_cell {
++	unsigned int width;
++	unsigned int height;
++	unsigned int shift; /* output coordinates >> shift give ISO coordinates */
++};
++
++static inline struct vc_text_cell
++vc_text_geometry(void)
++{
++	const unsigned int shift = (vinfo.v_depth == 32 &&
++	    vinfo.v_width == 1264 && vinfo.v_height == 2780) ? 1U : 0U;
++
++	return (struct vc_text_cell){
++		.width = ISO_CHAR_WIDTH << shift,
++		.height = ISO_CHAR_HEIGHT << shift,
++		.shift = shift,
++	};
++}
+ 
+ LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
+ static lck_ticket_t vcputc_lock;
+@@ -1392,14 +1411,15 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
+     unsigned int scrreg_bottom, int which)
+ {
+ 	uint32_t *p, *endp, *row;
+-	int      linelongs, col;
++	uint32_t linelongs;
++	int      col;
+ 	int      rowline, rowlongs;
+ 
+ 	if (!vinfo.v_depth) {
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = (vinfo.v_rowbytes >> 2) * vc_text_geometry().height;
+ 	rowline = vinfo.v_rowscanbytes >> 2;
+ 	rowlongs = vinfo.v_rowbytes >> 2;
+ 
+@@ -1607,10 +1627,11 @@ static void
+ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+     unsigned char ch_previous, int attrs_previous)
+ {
++	const struct vc_text_cell cell = vc_text_geometry();
+ 	uint32_t *theChar;
+ 	uint32_t *theCharPrevious;
+ 	uint32_t *where;
+-	int i;
++	unsigned int i;
+ 
+ 	if (vc_rendered_font) {
+ 		theChar = (uint32_t*)(vc_rendered_font + (ch * vc_rendered_char_size));
+@@ -1627,16 +1648,18 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 		theCharPrevious = NULL;
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH * 4));
++	    (yy * cell.height * vinfo.v_rowbytes) +
++	    (xx * cell.width * 4));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
++		for (i = 0; i < cell.height; i++) {
++			const unsigned int row = (i >> cell.shift) * ISO_CHAR_WIDTH;
+ 			uint32_t *store = where;
+-			int x;
+-			for (x = 0; x < 8; x++) {
+-				uint32_t val = *theChar++;
+-				if (theCharPrevious == NULL || val != *theCharPrevious++) {
++			unsigned int x;
++			for (x = 0; x < cell.width; x++) {
++				const unsigned int pixel = row + (x >> cell.shift);
++				uint32_t val = theChar[pixel];
++				if (theCharPrevious == NULL || val != theCharPrevious[pixel]) {
+ 					val = (vc_color_back & ~val) | (vc_color_fore & val);
+ 					*store++ = val;
+ 				} else {
+@@ -1647,26 +1670,27 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 			where = (uint32_t *)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little slower */
+-			uint32_t *store = where, lastpixel = 0;
+-			int x;
+-			for (x = 0; x < 8; x++) {
+-				uint32_t val = *theChar++, save = val;
+-				if (attrs & ATTR_BOLD) { /* bold support */
+-					if (lastpixel && !save) {
+-						val = 0xFFFFFFFF;
+-					}
++		/* Scale bold strokes and the underline along with the glyph. */
++		for (i = 0; i < cell.height; i++) {
++			const unsigned int glyph_y = i >> cell.shift;
++			uint32_t *store = where;
++			unsigned int x;
++			for (x = 0; x < cell.width; x++) {
++				const unsigned int glyph_x = x >> cell.shift;
++				const unsigned int pixel = glyph_y * ISO_CHAR_WIDTH + glyph_x;
++				uint32_t val = theChar[pixel];
++				if ((attrs & ATTR_BOLD) && glyph_x != 0) {
++					val |= theChar[pixel - 1];
+ 				}
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if ((attrs & ATTR_UNDER) && glyph_y == ISO_CHAR_HEIGHT - 1) {
+ 					val = ~val;
+ 				}
+ 
+ 				val = (vc_color_back & ~val) | (vc_color_fore & val);
+ 				*store++ = val;
+-				lastpixel = save;
+ 			}
+ 
+ 			where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
+@@ -1763,17 +1787,18 @@ vc_enable(boolean_t enable)
+ static void
+ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ {
++	const struct vc_text_cell cell = vc_text_geometry();
+ 	uint32_t *where;
+-	int line, col;
++	unsigned int line, col;
+ 
+ 	if (!vinfo.v_depth) {
+ 		return;
+ 	}
+ 
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
+-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++	    (yy * cell.height * vinfo.v_rowbytes) +
++	    (xx * cell.width * ((vinfo.v_depth + 7) / 8)));
++	for (line = 0; line < cell.height; line++) {
+ 		switch (vinfo.v_depth) {
+ 		case 8:
+ 			where[0] = ~where[0];
+@@ -1785,7 +1810,7 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ 			}
+ 			break;
+ 		case 32:
+-			for (col = 0; col < 8; col++) {
++			for (col = 0; col < cell.width; col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+@@ -1797,14 +1822,15 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ static void
+ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ {
++	const unsigned int height = vc_text_geometry().height;
+ 	uint32_t *from, *to, linelongs, i, line, rowline, rowscanline;
+ 
+ 	if (!vinfo.v_depth) {
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
++	linelongs = rowline * height;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+ 	to = (uint32_t *) vinfo.v_baseaddr + (linelongs * scrreg_bottom)
+@@ -1814,7 +1840,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < height; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -1831,14 +1857,15 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ static void
+ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ {
++	const unsigned int height = vc_text_geometry().height;
+ 	uint32_t *from, *to, linelongs, i, line, rowline, rowscanline;
+ 
+ 	if (!vinfo.v_depth) {
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
++	linelongs = rowline * height;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+ 	to = (uint32_t *) vinfo.v_baseaddr + (scrreg_top * linelongs);
+@@ -1847,7 +1874,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < height; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -2845,8 +2872,10 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+-	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+-	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
++	const struct vc_text_cell cell = vc_text_geometry();
++
++	vinfo.v_rows = vinfo.v_height / cell.height;
++	vinfo.v_columns = vinfo.v_width / cell.width;
+ 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
+ 	vc_uiscale = vinfo.v_scale;
+ 	if (vc_uiscale > kMaxProgressData) {

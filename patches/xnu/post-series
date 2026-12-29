@@ -2,9 +2,15 @@
 # serial_console hook that zzz-boot-progress.patch introduces).
 realme-neo7-ramoops-console.patch
 
+# Reserve the full early mapping, including the framebuffer's page offset.
+realme-neo7-early-io-map-reservation.patch
+
 # Realme Neo7 CMD-mode DSI boot console for the UniXNU XNU kernel:
 # early video console acquire, BSS glyph grid, ML6989 inherited scanout push.
 realme-neo7-console-display.patch
+
+# Double the text cell size on the 1264x2780 32-bpp panel.
+realme-neo7-console-style.patch
 
 # Persistent XNU boot log on the xnu partition SHNGROOT "Log" region:
 # NativeMtkUfs native_ufs_log_* window + console/msgbuf/panic writer.
