@@ -12,6 +12,9 @@
 
 extern "C" {
 extern kmod_info_t g_kernel_kmod_info;
+/* The compiler-generated static constructor; build-native-aes.py globalizes
+ * this symbol and drops its __mod_init_func pointer, so the probe can run it
+ * after the crypto family has started. */
 void native_aes27_static_init(void) __asm__("__GLOBAL__sub_I_NativeAES27.cpp");
 // 0 not run, 1 started (NativeAES registered), negative: last failed step.
 volatile int native_aes_probe_state = 0;

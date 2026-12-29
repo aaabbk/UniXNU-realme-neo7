@@ -10,7 +10,6 @@ build/native-aes/libNativeAES.a (force-loaded by realme-neo7_defconfig).
 """
 import json
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -150,7 +149,61 @@ def build_software_aes_bindings(abi_path, obj_path, out_dir, triple):
     return [bind_o, addr_o]
 
 
-objcopy = os.environ.get('LLVM_OBJCOPY') or shutil.which('llvm-objcopy') or 'llvm-objcopy'
+CONSTRUCTOR = '__GLOBAL__sub_I_NativeAES27.cpp'
+
+
+def defer_mod_init(source, destination):
+    """Drop the __DATA,__mod_init_func pointer and globalize the constructor.
+
+    OSlibkernInit() runs the kernel's own __mod_init_func entries, so a
+    force-loaded object's static constructor would register the NativeAES
+    metaclass before IOCryptoAcceleratorFamily exists. The CI's LLVM 19
+    llvm-objcopy rejects --remove-section and --globalize-symbol for Mach-O, so
+    edit the object directly: zero the section and set N_EXT on the constructor
+    symbol that NativeAESProbe27.cpp calls through its asm label.
+    """
+    raw = bytearray(source.read_bytes())
+    magic, cpu, _, filetype, ncmds, _ = struct.unpack_from('<IiiIII', raw, 0)
+    if magic != 0xfeedfacf or cpu != 0x100000c or filetype != 1:
+        raise RuntimeError(f'{source.name}: not an arm64 Mach-O object')
+    offset, removed, symtab = 32, False, None
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from('<II', raw, offset)
+        if cmd == 0x19:  # LC_SEGMENT_64
+            nsects = struct.unpack_from('<I', raw, offset + 64)[0]
+            for i in range(nsects):
+                at = offset + 72 + 80 * i
+                sectname = bytes(raw[at:at + 16]).split(b'\0')[0].decode()
+                segname = bytes(raw[at + 16:at + 32]).split(b'\0')[0].decode()
+                if segname == '__DATA' and sectname == '__mod_init_func':
+                    if struct.unpack_from('<Q', raw, at + 40)[0]:
+                        struct.pack_into('<Q', raw, at + 40, 0)  # size
+                        struct.pack_into('<I', raw, at + 48, 0)  # offset
+                        struct.pack_into('<I', raw, at + 56, 0)  # reloff
+                        struct.pack_into('<I', raw, at + 60, 0)  # nreloc
+                        removed = True
+        elif cmd == 0x02:  # LC_SYMTAB
+            symtab = offset
+        offset += cmdsize
+    if not removed:
+        raise RuntimeError(f'{source.name}: no __DATA,__mod_init_func section')
+    if symtab is None:
+        raise RuntimeError(f'{source.name}: no symbol table')
+    symoff, nsyms, stroff, _ = struct.unpack_from('<4I', raw, symtab + 8)
+    found = []
+    for i in range(nsyms):
+        at = symoff + 16 * i
+        strx, ntype = struct.unpack_from('<IB', raw, at)
+        name = bytes(raw[stroff + strx:raw.index(b'\0', stroff + strx)]).decode()
+        if name.startswith('__GLOBAL__sub_I_'):
+            found.append(name)
+            if name == CONSTRUCTOR:
+                struct.pack_into('<B', raw, at + 4, ntype | 0x01)  # N_EXT
+    if CONSTRUCTOR not in found:
+        raise RuntimeError(f'{source.name}: constructor symbol missing; saw {found}')
+    destination.write_bytes(raw)
+
+
 objects = []
 for source in SOURCES:
     destination = OUT / (source.stem + '.o')
@@ -166,12 +219,10 @@ for source in SOURCES:
         for bound in build_software_aes_bindings(ABI, destination, OUT, TRIPLE):
             check_object(bound.read_bytes(), bound.name)
             objects.append(bound)
-        # A static kernel never runs a force-loaded object's __mod_init_func;
-        # the probe calls the globalized constructor through preModLoad/postModLoad.
+        # OSlibkernInit() runs the kernel's __mod_init_func entries, so the
+        # pointer must go; the probe calls the constructor after preModLoad.
         late = destination.with_suffix('.late.o')
-        subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
-                        '--globalize-symbol=__GLOBAL__sub_I_NativeAES27.cpp',
-                        str(destination), str(late)], check=True)
+        defer_mod_init(destination, late)
         destination = late
     objects.append(destination)
     print(f'NativeAES: {source.name} compiled for {TRIPLE}')

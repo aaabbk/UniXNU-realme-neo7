@@ -15,6 +15,15 @@ software IOAESAccelerator port from the dting 24B156 bring-up:
   `configs/realme-neo7_defconfig` force-loads it through
   `CONFIG_XNU_EXTRA_LD_ARCHIVES`; `CONFIG_XNU_NATIVE_AES` stays unset because
   the UniXNU SoftwareAES component binds the 24A446 layout.
+- Run `52492410647` attempt 2 failed in `archive-09-build-native-aes`: the CI's
+  LLVM 19.1.7 `llvm-objcopy` rejects `--remove-section`/`--globalize-symbol` for
+  Mach-O (both C++ sources had compiled). The script now zeroes the
+  `__DATA,__mod_init_func` section and sets `N_EXT` on
+  `__GLOBAL__sub_I_NativeAES27.cpp` with a direct Mach-O edit, which
+  `NativeAESProbe27.cpp` calls through its asm label; the edit was checked on a
+  synthetic arm64 object. `OSlibkernInit()` runs the kernel's own
+  `__mod_init_func` entries, so leaving that pointer would register the
+  metaclass before IOCryptoAcceleratorFamily exists.
 - `patches/xnu/realme-neo7-native-aes.patch` (post-series) starts the probe
   thread right after `machine_lockdown()` and before `PE_lockdown_iokit()`, with
   a `bsd_autoconf()` retry. The probe loads
