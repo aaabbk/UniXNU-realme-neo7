@@ -1,3 +1,18 @@
+diff --git a/bsd/kern/subr_prf.c b/bsd/kern/subr_prf.c
+--- a/bsd/kern/subr_prf.c
++++ b/bsd/kern/subr_prf.c
+@@ -100,4 +100,5 @@
+ #include <console/serial_protos.h>
+ #include <kern/task.h> /* for get_bsdthreadtask_info() */
++#include <kern/realme_neo7_ramoops.h>
+ #include <kern/sched_prim.h>  /* for preemption_enabled() */
+ #include <libkern/libkern.h>
+@@ -473,4 +474,5 @@
+ snprintf(char *str, size_t size, const char *format, ...)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("SN");
+ 	int retval;
+ 	va_list ap;
 diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
 --- a/iokit/Kernel/IOLib.cpp
 +++ b/iokit/Kernel/IOLib.cpp
@@ -115,15 +130,16 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  	if (_provider && !skipKey(aKey)) {
  		DEBUG_INFO("aKey=%s\n", aKey->getCStringNoCopy());
  
-@@ -1208,6 +1217,7 @@
+@@ -1208,6 +1217,8 @@
  OSObject *
  IODTNVRAMVariables::getProperty(const OSSymbol *aKey) const
  {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
 +	REALME_NEO7_DVDI(aKey, 'V');
  	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
  
  	return theObject.get();
-@@ -1836,6 +1846,7 @@
+@@ -1836,6 +1847,7 @@
  OSSharedPtr<OSObject>
  IODTNVRAM::copyPropertyWithGUIDAndName(const uuid_t guid, const char *name) const
  {
@@ -131,7 +147,7 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  	OSSharedPtr<const OSSymbol> canonicalKey;
  	OSSharedPtr<OSObject>       theObject;
  	uuid_t                      newGuid;
-@@ -1875,6 +1886,7 @@
+@@ -1875,6 +1887,7 @@
  OSSharedPtr<OSObject>
  IODTNVRAM::copyProperty(const OSSymbol *aKey) const
  {
@@ -139,7 +155,7 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  	const char            *variableName;
  	uuid_t                varGuid;
  
-@@ -1891,6 +1903,7 @@
+@@ -1891,6 +1904,7 @@
  OSSharedPtr<OSObject>
  IODTNVRAM::copyProperty(const char *aKey) const
  {
@@ -147,7 +163,7 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  	OSSharedPtr<const OSSymbol> keySymbol;
  	OSSharedPtr<OSObject>       theObject;
  
-@@ -1902,12 +1915,32 @@
+@@ -1902,12 +1916,33 @@
  	return theObject;
  }
  
@@ -162,6 +178,7 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  OSObject *
  IODTNVRAM::getProperty(const OSSymbol *aKey) const
  {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
 +	REALME_NEO7_DVDI(aKey, 'N');
 +#if DEVELOPMENT || DEBUG
 +	const bool trace = aKey != nullptr && isDvdiKey(aKey->getCStringNoCopy());
@@ -180,10 +197,11 @@ diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
  
  	return theObject.get();
  }
-@@ -1915,9 +1948,21 @@
+@@ -1915,9 +1950,22 @@
  OSObject *
  IODTNVRAM::getProperty(const char *aKey) const
  {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
 +	REALME_NEO7_DVDI(aKey, 'N');
 +#if DEVELOPMENT || DEBUG
 +	const bool trace = isDvdiKey(aKey);
@@ -221,15 +239,16 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
      OSObject *	obj;                                                    \
                                                                          \
      PLOCK;                                                              \
-@@ -497,6 +499,7 @@
+@@ -497,6 +499,8 @@
  	                      const IORegistryPlane * plane, \
  	                      IOOptionBits            options ) constant \
  { \
++    REALME_NEO7_IMAGE4_SCOPE("GK"); \
 +    REALME_NEO7_DVDI(aKey, 'T'); \
      OSObject * obj = getProperty( aKey ); \
      \
      if ( (NULL == obj) && plane && (options & kIORegistryIterateRecursively) ) { \
-@@ -521,6 +524,7 @@
+@@ -521,6 +525,7 @@
  	                      const IORegistryPlane * plane, \
  	                      IOOptionBits            options ) constant \
  { \
@@ -237,7 +256,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
      OSObject * obj = copyProperty( aKey ); \
      \
      if ( (NULL == obj) && plane && (options & kIORegistryIterateRecursively) ) { \
-@@ -602,18 +606,21 @@
+@@ -602,18 +607,21 @@
  bool
  IORegistryEntry::propertyExists(const OSSymbol * aKey)
  {
@@ -259,7 +278,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	return NULL != getProperty(aKey);
  }
  
-@@ -622,6 +629,7 @@
+@@ -622,6 +630,7 @@
  IORegistryEntry::propertyHasValue(const OSSymbol * aKey,
      const OSObject * value)
  {
@@ -267,7 +286,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	const OSObject * found;
  	bool  result;
  
-@@ -635,6 +643,7 @@
+@@ -635,6 +644,7 @@
  IORegistryEntry::propertyHasValue(const OSString * aKey,
      const OSObject * value)
  {
@@ -275,7 +294,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	const OSObject * found;
  	bool  result;
  
-@@ -648,6 +657,7 @@
+@@ -648,6 +658,7 @@
  IORegistryEntry::propertyHasValue(const char * aKey,
      const OSObject * value)
  {
@@ -283,7 +302,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	const OSObject * found;
  	bool  result;
  
-@@ -663,6 +673,7 @@
+@@ -663,6 +674,7 @@
      const IORegistryPlane * plane,
      uint32_t                options) const
  {
@@ -291,7 +310,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	return NULL != getProperty(aKey, plane, options);
  }
  
-@@ -671,6 +682,7 @@
+@@ -671,6 +683,7 @@
      const IORegistryPlane * plane,
      uint32_t                options) const
  {
@@ -299,7 +318,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	return NULL != getProperty(aKey, plane, options);
  }
  bool
-@@ -678,6 +690,7 @@
+@@ -678,6 +691,7 @@
      const IORegistryPlane * plane,
      uint32_t                options) const
  {
@@ -307,7 +326,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	return NULL != getProperty(aKey, plane, options);
  }
  
-@@ -688,6 +701,7 @@
+@@ -688,6 +702,7 @@
      const IORegistryPlane * plane,
      uint32_t                options) const
  {
@@ -315,7 +334,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	const OSObject * found;
  	bool  result;
  
-@@ -703,6 +717,7 @@
+@@ -703,6 +718,7 @@
      const IORegistryPlane * plane,
      uint32_t                options) const
  {
@@ -323,7 +342,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	const OSObject * found;
  	bool  result;
  
-@@ -718,6 +733,7 @@
+@@ -718,6 +734,7 @@
      const IORegistryPlane * plane,
      uint32_t                options) const
  {
@@ -331,30 +350,41 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	const OSObject * found;
  	bool  result;
  
-@@ -731,6 +747,7 @@
+@@ -731,6 +748,8 @@
  OSObject *
  IORegistryEntry::getProperty( const OSSymbol * aKey) const
  {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
 +	REALME_NEO7_DVDI(aKey, 'G');
  	OSObject * obj;
  
  	PLOCK;
-@@ -825,6 +842,7 @@
+@@ -825,6 +844,8 @@
  OSObject *
  IORegistryEntry::getProperty( const OSString * aKey) const
  {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
 +	REALME_NEO7_DVDI(aKey, 'G');
  	const OSSymbol * tmpKey = OSSymbol::withString( aKey );
  	OSObject * obj = getProperty( tmpKey );
  
-@@ -835,6 +853,7 @@
+@@ -835,6 +855,8 @@
  OSObject *
  IORegistryEntry::getProperty( const char * aKey) const
  {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
 +	REALME_NEO7_DVDI(aKey, 'G');
  	const OSSymbol * tmpKey = OSSymbol::withCString( aKey );
  	OSObject * obj = getProperty( tmpKey );
  
+@@ -1567,6 +1589,7 @@
+ 	int *                   length,
+ 	IORegistryEntry *       fromEntry )
+ {
++	REALME_NEO7_IMAGE4_SCOPE("FP");
+ 	IORegistryEntry *   where = NULL;
+ 	IORegistryEntry *   aliasEntry = NULL;
+ 	IORegistryEntry *   next;
 diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
 --- a/iokit/Kernel/IOService.cpp
 +++ b/iokit/Kernel/IOService.cpp
@@ -400,8 +430,8 @@ new file mode 100644
 +#ifndef REALME_NEO7_DVDI_TRACE_H
 +#define REALME_NEO7_DVDI_TRACE_H
 +
-+#if DEVELOPMENT || DEBUG
 +#include <kern/realme_neo7_ramoops.h>
++#if DEVELOPMENT || DEBUG
 +#include <libkern/c++/OSSymbol.h>
 +#include <string.h>
 +
@@ -494,6 +524,31 @@ diff --git a/osfmk/kern/Makefile b/osfmk/kern/Makefile
  	arcade.h \
  	btlog.h \
  	cpc.h \
+diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -73,6 +73,7 @@
+ #include <kern/counter.h>
+ #include <kern/zalloc_internal.h>
+ #include <kern/kalloc.h>
++#include <kern/realme_neo7_ramoops.h>
+ #include <kern/ledger.h>
+ #include <kern/backtrace.h>
+ #include <vm/vm_kern_internal.h>
+@@ -2571,6 +2572,7 @@
+ void *
+ kalloc_data_external(vm_size_t size, zalloc_flags_t flags)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("KA");
+ 	flags = Z_VM_TAG_BT(flags & Z_KPI_MASK, VM_KERN_MEMORY_KALLOC_DATA);
+ 	return kheap_alloc(KHEAP_DATA_PRIVATE, size, flags);
+ }
+@@ -3033,4 +3035,5 @@
+ kfree_data_external(void *ptr, vm_size_t size)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("F");
+ 	return kheap_free(KHEAP_DATA_PRIVATE, ptr, size);
+ }
 diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
 --- a/osfmk/kern/realme_neo7_ramoops.c
 +++ b/osfmk/kern/realme_neo7_ramoops.c
@@ -518,11 +573,12 @@ diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
 diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 --- a/osfmk/kern/realme_neo7_ramoops.h
 +++ b/osfmk/kern/realme_neo7_ramoops.h
-@@ -5,6 +5,21 @@
+@@ -5,6 +5,48 @@
   * Mirror the XNU console into the pmsg DBGC ring that UEFI already uses, so a
   * reboot can read XNU and UEFI text without touching the Android console zone.
   */
 +#include <stdbool.h>
++#include <stddef.h>
 +
 +#ifdef __cplusplus
 +extern "C" {
@@ -534,6 +590,32 @@ diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 +void realme_neo7_ramoops_mark(const char *text);
 +void realme_neo7_trace_image4_random(bool enable);
 +bool realme_neo7_is_image4_start_thread(void);
++
++/* Only AppleImage4's synchronous start thread. Cleanup runs after the
++ * return expression, including on early exits. Never format or allocate here. */
++static inline const char *
++realme_neo7_image4_enter(const char *entry, const char *leave)
++{
++	if (!realme_neo7_is_image4_start_thread()) {
++		return NULL;
++	}
++	realme_neo7_ramoops_mark(entry);
++	return leave;
++}
++
++static inline void
++realme_neo7_image4_leave(const char **leave)
++{
++	if (*leave != NULL) {
++		realme_neo7_ramoops_mark(*leave);
++	}
++}
++
++#define REALME_NEO7_IMAGE4_SCOPE(tag) \
++	const char *realmeImage4Exit __attribute__((cleanup(realme_neo7_image4_leave))) = \
++	    realme_neo7_image4_enter(tag "+\n", tag "-\n")
++#else
++#define REALME_NEO7_IMAGE4_SCOPE(tag) ((void)0)
 +#endif
 +
 +#ifdef __cplusplus
