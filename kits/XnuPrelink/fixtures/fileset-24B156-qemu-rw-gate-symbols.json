@@ -1,0 +1,25 @@
+{
+  "inputs": {
+    "kernelcache_sha256": "f6f31ac427bed2cdcf1353a6d84e3c2897354a86b2cc708f0e330a99be9a5939",
+    "entry": "com.apple.kernel"
+  },
+  "functions": [
+    {
+      "original": "0xfffffe000ac2ce9c",
+      "original_size": 308,
+      "original_sha256": "994a17b865e3077f00a7ee0dae440f337efa19a359a19b0f301c2293d43caf06",
+      "native_symbol": "_lck_rw_gate_try_close",
+      "evidence": "24B156 iPhone18,2: immediately before the RW close entry. Tests 0x60000 at [x1, #0x10] and returns 0 on success or 5 for another holder. Matches the reviewed MTX try_close at 0xfffffe000ac2e2b8 except for PC-relative operands. No chained fixup targets this entry. Reference order selected the single-argument _gate_try_close instead of (lock, gate)."
+    },
+    {
+      "original": "0xfffffe000ac2cfd0",
+      "original_size": 284,
+      "original_sha256": "230aeaaa493a16afb71801242c7fb550f264a6acbb1b51945184261c42e754ca",
+      "native_symbol": "_lck_rw_gate_close",
+      "evidence": "24B156 iPhone18,2: APFS passes (lock, gate) at 0xfffffe000aa3bcf4 via stub 0xfffffe000aac932c and __auth_got+0x8f0 (0xfffffe000844eaa0), adjacent to RW gate destroy/init/open/wait. Tests 0x60000 at [x1, #0x10] and panics on an existing holder. Reference order selected _gate_close, which verified the lock in x0 instead of the gate in x1 during APFS lookup.",
+      "clients": {
+        "com.apple.filesystems.apfs": 1
+      }
+    }
+  ]
+}
