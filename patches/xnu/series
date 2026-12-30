@@ -17,3 +17,5 @@ kernel-stack-shift.patch
 # CONFIG_XNU_EXTRA_LD_ARCHIVES; the read-only OS-only behaviour is in
 # drivers/NativeMtkUfs (see 文档/YukinoXNU/16-P3只读根主机审计.md).
 native-mtk-ufs-personality.patch
+# QEMU: 24B156 libsystem_darwin requires the gated Lockdown Mode query.
+qemu-lockdown-state-public.patch
