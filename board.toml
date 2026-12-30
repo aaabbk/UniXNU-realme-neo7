@@ -222,6 +222,20 @@ early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffe000927b
 # loadable/runtime_qualified are statically false by design (the same supported
 # gate as diting's 24B156 require_complete_prelink).
 extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"]
+# QEMU: arrays replace the profile value. Keep the 15 roots from diting
+# 54b7cd5 and append Image4 so its native IOKit personality survives prelink.
+roots = [
+  "com.apple.kec.corecrypto", "com.apple.filesystems.apfs",
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.driver.AppleMobileFileIntegrity", "com.apple.security.AppleImage4",
+  "com.apple.kext.CoreTrust", "com.apple.security.sandbox",
+  "com.apple.iokit.IOStorageFamily", "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOCryptoAcceleratorFamily",
+  "com.apple.iokit.IOGPUFamily", "com.apple.iokit.IOSurface",
+  "com.apple.iokit.IOMobileGraphicsFamily", "com.apple.iokit.IOAudio2Family",
+  "com.apple.iokit.IOReportFamily",
+  "com.apple.security.Image4",
+]
 
 [os_overrides."ios-27.2.1-24B156".root]
 os_volume_uuid = "67A26DB8-3EEB-461F-ADB1-98A968E4BA7F"
