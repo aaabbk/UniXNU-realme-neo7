@@ -611,6 +611,61 @@ diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
  	}
  
  	/* A boot collection component whose start leaves its security policy unregistered names its
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -41,6 +41,9 @@
+ 
+ #include <kern/debug.h>
+ #include <kern/exc_guard.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <kern/restartable.h>
+ #include <kern/socd_client.h>
+ #include <kern/task.h>
+@@ -767,6 +770,29 @@
+ 	       is_table_walk_error(fault_code);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++/* No console, formatter or allocation in a synchronous exception. Avoid
++ * recursing into the ring if the diagnostic write itself takes an abort. */
++static __attribute__((noinline)) void
++realme_neo7_sync_mark(const arm_saved_state_t *state, uint64_t esr, uint64_t far)
++{
++	static bool recording;
++	if (__atomic_exchange_n(&recording, true, __ATOMIC_RELAXED)) {
++		return;
++	}
++	realme_neo7_ramoops_mark("\nEX+\n");
++	const uint64_t regs[] = { esr, (uint64_t)get_saved_state_pc(state), far };
++	char line[] = "EXC:0000000000000000:0000000000000000:0000000000000000\n";
++	for (unsigned int i = 0; i < 3; ++i) {
++		for (unsigned int j = 0; j < 16; ++j) {
++			line[4 + 17 * i + j] = "0123456789abcdef"[(regs[i] >> (60 - 4 * j)) & 0xf];
++		}
++	}
++	realme_neo7_ramoops_mark(line);
++	__atomic_store_n(&recording, false, __ATOMIC_RELAXED);
++}
++#endif
++
+ void
+ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
+ {
+@@ -784,6 +810,11 @@
+ #endif /* CONFIG_XNUPOST */
+ 
+ 	ASSERT_CONTEXT_SANITY(context);
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_sync_mark(state, esr, far);
++	}
++#endif
+ 
+ 	task_vtimer_check(thread);
+ 
 diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
 --- a/osfmk/console/realme_neo7_display.c
 +++ b/osfmk/console/realme_neo7_display.c
@@ -621,7 +676,71 @@ diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_dis
  #include <console/video_console.h>
  #include <console/realme_neo7_display.h>
  
-@@ -751,6 +752,7 @@
+@@ -361,11 +362,13 @@
+ static int
+ neo7_wait_idle(volatile uint32_t *dsi)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("DI");
+ 	for (uint32_t i = 0; i < 20000000U; ++i) {
+ 		if (!(neo7_read32(dsi, 0x0c) & (1U << 31))) {
+ 			return 0;
+ 		}
+ 	}
++	REALME_NEO7_IMAGE4_STEP("DIT");
+ 	return -4;
+ }
+ 
+@@ -439,9 +442,12 @@
+ static int
+ neo7_display_present_flags(struct neo7_scanout *s, uint32_t flags)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("DP");
+ 	int status = 0;
+ 	if (flags & NEO7_PRESENT_REVALIDATE) {
++		REALME_NEO7_IMAGE4_STEP("DV+");
+ 		status = neo7_validate_scanout(s);
++		REALME_NEO7_IMAGE4_STEP("DV-");
+ 		if (status) {
+ 			return status;
+ 		}
+@@ -465,6 +471,7 @@
+ 		return neo7_refuse(s, NEO7_DISPLAY_FRAME_UNCONFIRMED);
+ 	}
+ 	neo7_barrier();
++	REALME_NEO7_IMAGE4_STEP("DT+");
+ 	if (flags & NEO7_PRESENT_TRIGGER_MODE) {
+ 		neo7_write32(dsi, 0x6c, neo7_read32(dsi, 0x6c) | (1U << 16));
+ 	}
+@@ -498,18 +505,28 @@
+ 	/* The final START=0 is part of MT6989 config_trigger, not cleanup. */
+ 	neo7_write32(dsi, 0, 0);
+ 	neo7_barrier();
++	REALME_NEO7_IMAGE4_STEP("DT-");
+ 	int idle_status = neo7_wait_idle(dsi);
+ 	s->irq_after = neo7_read32(dsi, 0x0c);
+ 	if (idle_status) {
+ 		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+ 	}
++	REALME_NEO7_IMAGE4_STEP("DF+");
+ 	for (uint32_t i = 0; i < 2000000U; ++i) {
+ 		s->irq_after = neo7_read32(dsi, 0x0c);
+ 		if (s->irq_after & 0x10) {
+ 			break;
+ 		}
+ 	}
++#if DEVELOPMENT || DEBUG
++	/* A timeout can also take the BUSY return. Never re-read INTSTA. */
++	if (!(s->irq_after & 0x10)) {
++		REALME_NEO7_IMAGE4_STEP("DFT");
++	}
++#endif
++	REALME_NEO7_IMAGE4_STEP("DF-");
+ 	if (s->irq_after & (1U << 31)) {
++		REALME_NEO7_IMAGE4_STEP("DFB");
+ 		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+ 	}
+ 	if (!(s->irq_after & 0x10)) {
+@@ -751,24 +768,35 @@
  int
  realme_neo7_display_present(void)
  {
@@ -629,10 +748,55 @@ diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_dis
  	int status;
  
  	if (neo7_init_state <= 0) {
+ 		return -1;
+ 	}
++	REALME_NEO7_IMAGE4_STEP("DL?");
+ 	if (__atomic_exchange_n(&neo7_present_busy, 1, __ATOMIC_ACQUIRE)) {
++		REALME_NEO7_IMAGE4_STEP("DLB");
+ 		return -1;
+ 	}
++	REALME_NEO7_IMAGE4_STEP("DL+");
++	REALME_NEO7_IMAGE4_STEP("DW+");
+ 	neo7_watchdog_pet();
+ 	neo7_barrier();
++	REALME_NEO7_IMAGE4_STEP("DW-");
++	REALME_NEO7_IMAGE4_STEP("DM+");
+ 	neo7_mirror();
++	REALME_NEO7_IMAGE4_STEP("DM-");
+ 	status = neo7_display_present(&neo7_scanout);
+ 	if (status) {
+ 		/* A second frame's revalidation compares registers the first
+ 		 * submission just changed; retry the complete sequence without it.
+ 		 */
++		REALME_NEO7_IMAGE4_STEP("DR+");
+ 		status = neo7_display_present_flags(&neo7_scanout, NEO7_PRESENT_ALL);
++		REALME_NEO7_IMAGE4_STEP("DR-");
+ 	}
+ 	__atomic_store_n(&neo7_present_busy, 0, __ATOMIC_RELEASE);
++	REALME_NEO7_IMAGE4_STEP("DL-");
+ 	return status;
+ }
+\ No newline at end of file
 diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
 --- a/osfmk/console/serial_console.c
 +++ b/osfmk/console/serial_console.c
-@@ -264,6 +264,15 @@
+@@ -254,6 +254,15 @@
+ static inline void
+ _cnputc(char c, bool poll)
+ {
++#if DEVELOPMENT || DEBUG
++	/* VC+ precedes a recursive CR dispatch; trace both calls separately. */
++	const char *charExit __attribute__((cleanup(realme_neo7_image4_leave))) = NULL;
++	if (c == '\r') {
++		charExit = realme_neo7_image4_enter("CR+\n", "CR-\n");
++	} else if (c == '\n') {
++		charExit = realme_neo7_image4_enter("\nCN+\n", "CN-\n");
++	}
++#endif
+ 	if (c != '\r') {
+ 		realme_neo7_ramoops_putc(c);
+ 		realme_neo7_bootlog_putc(c);
+@@ -264,6 +273,15 @@
  
  	poll = poll || in_debugger;
  
@@ -648,7 +812,15 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
  	if (c == '\n') {
  		_cnputc('\r', poll);
  	}
-@@ -531,6 +540,7 @@
+@@ -286,6 +304,7 @@
+ static inline void
+ _cnputs(char *c, int size, bool poll)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("CS");
+ 	if (disableConsoleOutput) {
+ 		return;
+ 	}
+@@ -531,6 +550,7 @@
  void
  console_write(char *str, int size)
  {
@@ -656,6 +828,78 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
  	if (disableConsoleOutput) {
  		return;
  	}
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -95,6 +95,7 @@
+ #include <kern/kern_types.h>
+ #include <kern/kalloc.h>
+ #include <kern/debug.h>
++#include <kern/realme_neo7_ramoops.h>
+ #include <kern/thread_call.h>
+ 
+ #include <vm/pmap.h>
+@@ -1177,6 +1178,7 @@
+ static void
+ gc_scroll_up(int num, unsigned int top, unsigned int bottom)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("VG");
+ 	if (!gc_buffer_size) {
+ 		return;
+ 	}
+@@ -1302,18 +1304,42 @@
+ void
+ vcputc_options(char c, __unused bool poll)
+ {
++#if DEVELOPMENT || DEBUG
++	/* Follow both halves of CR/LF. Sample just one other character so the
++	 * per-step writes don't drown the text mirrored into the same ring. */
++	static bool sampled;
++	const char *realmeImage4Exit __attribute__((cleanup(realme_neo7_image4_leave))) = NULL;
++	if (c == '\r') {
++		realmeImage4Exit = realme_neo7_image4_enter("VR+\n", "VR-\n");
++	} else if (c == '\n') {
++		realmeImage4Exit = realme_neo7_image4_enter("VN+\n", "VN-\n");
++	} else if (realme_neo7_is_image4_start_thread() && !sampled) {
++		sampled = true;
++		realmeImage4Exit = realme_neo7_image4_enter("\nVT+\n", "VT-\n");
++	}
++#endif
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
+ 	if (gc_initialized && gc_enabled) {
++		REALME_NEO7_IMAGE4_STEP("VL?");
+ 		VCPUTC_LOCK_LOCK();
++		REALME_NEO7_IMAGE4_STEP("VL+");
+ 		if (gc_enabled) {
++			REALME_NEO7_IMAGE4_STEP("VH+");
+ 			gc_hide_cursor(gc_x, gc_y);
++			REALME_NEO7_IMAGE4_STEP("VH-");
++			REALME_NEO7_IMAGE4_STEP("VP+");
+ 			gc_putchar(c);
++			REALME_NEO7_IMAGE4_STEP("VP-");
++			REALME_NEO7_IMAGE4_STEP("VS+");
+ 			gc_show_cursor(gc_x, gc_y);
++			REALME_NEO7_IMAGE4_STEP("VS-");
+ 		}
+ #if SCHED_HYGIENE_DEBUG
+ 		abandon_preemption_disable_measurement();
+ #endif /* SCHED_HYGIENE_DEBUG */
++		REALME_NEO7_IMAGE4_STEP("VU");
+ 		VCPUTC_LOCK_UNLOCK();
++		REALME_NEO7_IMAGE4_STEP("VL-");
+ 		/*
+ 		 * Submit each completed line, but only after releasing
+ 		 * VCPUTC_LOCK: present() may access MMIO and fault, and panic
+@@ -1321,7 +1347,9 @@
+ 		 * flag still serializes pushes.
+ 		 */
+ 		if (c == '\n') {
++			REALME_NEO7_IMAGE4_STEP("VD+");
+ 			(void)realme_neo7_display_present();
++			REALME_NEO7_IMAGE4_STEP("VD-");
+ 		}
+ 	}
+ }
 diff --git a/osfmk/kern/Makefile b/osfmk/kern/Makefile
 --- a/osfmk/kern/Makefile
 +++ b/osfmk/kern/Makefile
@@ -716,7 +960,7 @@ diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
 diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 --- a/osfmk/kern/realme_neo7_ramoops.h
 +++ b/osfmk/kern/realme_neo7_ramoops.h
-@@ -5,6 +5,48 @@
+@@ -5,6 +5,55 @@
   * Mirror the XNU console into the pmsg DBGC ring that UEFI already uses, so a
   * reboot can read XNU and UEFI text without touching the Android console zone.
   */
@@ -757,8 +1001,15 @@ diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
 +#define REALME_NEO7_IMAGE4_SCOPE(tag) \
 +	const char *realmeImage4Exit __attribute__((cleanup(realme_neo7_image4_leave))) = \
 +	    realme_neo7_image4_enter(tag "+\n", tag "-\n")
++/* Reuse the enclosing scope's thread filter, including sampled scopes. */
++#define REALME_NEO7_IMAGE4_STEP(tag) do { \
++	if (realmeImage4Exit != NULL) { \
++		realme_neo7_ramoops_mark(tag "\n"); \
++	} \
++} while (0)
 +#else
 +#define REALME_NEO7_IMAGE4_SCOPE(tag) ((void)0)
++#define REALME_NEO7_IMAGE4_STEP(tag) ((void)0)
 +#endif
 +
 +#ifdef __cplusplus
