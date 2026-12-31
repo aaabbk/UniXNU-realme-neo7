@@ -23,5 +23,7 @@ qemu-lockdown-state-public.patch
 qemu-systemos-union.patch
 # QEMU: explicit DEVELOPMENT/DEBUG-only second Static trust-cache test channel.
 qemu-cryptex1-system-trustcache.patch
+# QEMU: 8 GiB arm64 kernel shared region for the 24B156 dyld shared-cache mapping.
+qemu-shared-region-8gib.patch
 # QEMU: admit the unsealed 24B156 root only when yukino-unsealed-root=1 is passed.
 qemu-unsealed-root-admit.patch
