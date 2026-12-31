@@ -1,0 +1,81 @@
+diff --git a/config/MASTER.arm64.bcm2837 b/config/MASTER.arm64.bcm2837
+--- a/config/MASTER.arm64.bcm2837
++++ b/config/MASTER.arm64.bcm2837
+@@ -96,7 +96,7 @@
+ #  VM_DEV =         [ VM_BASE dynamic_codesigning ubsan_minimal VM_EXTRA_DEV ]
+ #  VM_DEBUG =       [ VM_BASE dynamic_codesigning ubsan_minimal VM_EXTRA_DEV ]
+ #  VM_KASAN =       [ VM_BASE dynamic_codesigning config_kasan config_ubsan config_kcov config_ksancov kernel_tagging kernel_tbi]
+-#  SECURITY_BASE =    [ config_macf kernel_integrity config_secure_bsd_root reslide_shared_cache ]
++#  SECURITY_BASE =    [ config_macf kernel_integrity config_secure_bsd_root second_static_trust_cache reslide_shared_cache ]
+ #  SECURITY_RELEASE = [ SECURITY_BASE ]
+ #  SECURITY_DEV =     [ SECURITY_BASE config_setuid config_kas_info ]
+ #  SECURITY_DEBUG =   [ SECURITY_BASE config_setuid config_kas_info ]
+diff --git a/bsd/kern/kern_trustcache.c b/bsd/kern/kern_trustcache.c
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -576,7 +576,49 @@
+ 	bool allow_legacy_caches = false;
+ 
+ #if CONFIG_SECOND_STATIC_TRUST_CACHE
+-	allow_second_static_cache = true;
++#if (DEVELOPMENT || DEBUG)
++	/*
++	 * The second module in the QEMU trust-cache bundle is a raw
++	 * Cryptex1,SystemTrustCache (trcs) System module.  It is not an IMG4
++	 * object, so it must not enter the authenticated
++	 * load_trust_cache_with_type() path.  Instead this DEVELOPMENT/DEBUG
++	 * channel lets the existing second-static loader take it as a second
++	 * kTCTypeStatic cache, only when the operator passes exactly one
++	 * qemu-cryptex1-system-trustcache=1 boot argument.  Any other value,
++	 * a repeated name, or a RELEASE build leaves the channel closed.
++	 */
++	static const char name[] = "qemu-cryptex1-system-trustcache";
++	const char *arg = PE_boot_args();
++	bool enabled = false;
++	while (arg && *arg) {
++		while (*arg == ' ' || *arg == '\t') {
++			++arg;
++		}
++		const char *start = arg;
++		while (*arg && *arg != ' ' && *arg != '\t') {
++			++arg;
++		}
++		size_t len = (size_t)(arg - start);
++		size_t n = sizeof(name) - 1;
++		bool same = len >= n;
++		for (size_t j = 0; same && j < n; ++j) {
++			if (start[j] != name[j]) {
++				same = false;
++			}
++		}
++		if (same && (len == n || start[n] == '=')) {
++			if (enabled || len != n + 2 || start[n + 1] != '1') {
++				enabled = false;
++				break;
++			}
++			enabled = true;
++		}
++	}
++	allow_second_static_cache = enabled;
++	if (allow_second_static_cache) {
++		printf("QEMU trust-cache test channel: second static module enabled\n");
++	}
++#endif /* DEVELOPMENT || DEBUG */
+ #endif
+ 
+ #if TRUST_CACHE_INCLUDE_INTERNAL_CODE
+@@ -1349,9 +1391,11 @@
+ 	*num_static_trust_caches_ret += 1;
+ 
+ #if CONFIG_SECOND_STATIC_TRUST_CACHE
+-	tcRet = amfi->TrustCache.getCapabilities(&trust_cache_static1, capabilities1_ret);
+-	assert(tcRet.error == kTCReturnSuccess);
+-	*num_static_trust_caches_ret += 1;
++	if (trust_cache_rt->allowSecondStaticTC) {
++		tcRet = amfi->TrustCache.getCapabilities(&trust_cache_static1, capabilities1_ret);
++		assert(tcRet.error == kTCReturnSuccess);
++		*num_static_trust_caches_ret += 1;
++	}
+ #endif
+ 
+ 	return KERN_SUCCESS;

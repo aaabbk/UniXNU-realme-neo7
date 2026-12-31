@@ -21,5 +21,7 @@ native-mtk-ufs-personality.patch
 qemu-lockdown-state-public.patch
 # QEMU: 24B156 SystemOS read-only union before PID 1 exec (qemu-systemos-union=1).
 qemu-systemos-union.patch
+# QEMU: explicit DEVELOPMENT/DEBUG-only second Static trust-cache test channel.
+qemu-cryptex1-system-trustcache.patch
 # QEMU: admit the unsealed 24B156 root only when yukino-unsealed-root=1 is passed.
 qemu-unsealed-root-admit.patch
