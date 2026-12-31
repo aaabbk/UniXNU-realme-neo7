@@ -19,3 +19,5 @@ kernel-stack-shift.patch
 native-mtk-ufs-personality.patch
 # QEMU: 24B156 libsystem_darwin requires the gated Lockdown Mode query.
 qemu-lockdown-state-public.patch
+# QEMU: admit the unsealed 24B156 root only when yukino-unsealed-root=1 is passed.
+qemu-unsealed-root-admit.patch
