@@ -1,0 +1,392 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8037,5 +8037,281 @@ static const char * init_programs[] = {
+ };
+
++#if (DEVELOPMENT || DEBUG) && CONFIG_UNION_MOUNTS
++#include <uuid/uuid.h>
++
++extern int IOQemuUnionVolume(const char *, const char *, uint64_t, dev_t *, uint64_t *, char *, size_t);
++
++struct qemu_union_volume {
++	const char *window;
++	const char *uuid;
++	dev_t dev;
++	uint64_t controller;
++	char path[64];
++};
++
++/* PE's numeric parser also accepts a bare name as 1. Require one literal =1. */
++static bool
++qemu_union_enabled(void)
++{
++	static const char name[] = "qemu-systemos-union";
++	const char *arg = PE_boot_args();
++	bool enabled = false;
++	while (arg && *arg) {
++		while (*arg == ' ' || *arg == '\t') {
++			++arg;
++		}
++		const char *start = arg;
++		while (*arg && *arg != ' ' && *arg != '\t') {
++			++arg;
++		}
++		size_t len = (size_t)(arg - start);
++		size_t n = sizeof(name) - 1;
++		if (len >= n && !memcmp(start, name, n) && (len == n || start[n] == '=')) {
++			if (enabled || len != n + 2 || start[n + 1] != '1') {
++				return false;
++			}
++			enabled = true;
++		}
++	}
++	return enabled;
++}
++
++static int
++qemu_union_resolve(struct qemu_union_volume *vol, uint64_t timeout)
++{
++	int error = IOQemuUnionVolume(vol->uuid, vol->window, timeout, &vol->dev,
++	    &vol->controller, vol->path, sizeof(vol->path));
++	if (!error && vol->dev == NODEV) {
++		return ENXIO;
++	}
++	return error;
++}
++
++static int
++qemu_union_check_mount(mount_t mp, const struct qemu_union_volume *vol, uint64_t required,
++    vfs_context_t ctx)
++{
++	if (!mp || strcmp(vfs_statfs(mp)->f_fstypename, "apfs") ||
++	    (vfs_flags(mp) & required) != required) {
++		return EINVAL;
++	}
++	vnode_t devvp = vfs_devvp(mp);
++	if (!devvp) {
++		return ENXIO;
++	}
++	dev_t actual = vnode_isblk(devvp) ? vnode_specrdev(devvp) : NODEV;
++	vnode_put(devvp);
++	if (actual != vol->dev) {
++		return EXDEV;
++	}
++	struct vfs_attr attr = { 0 };
++	VFSATTR_INIT(&attr);
++	VFSATTR_WANTED(&attr, f_uuid);
++	int error = vfs_getattr(mp, &attr, ctx);
++	if (error || !VFSATTR_IS_SUPPORTED(&attr, f_uuid)) {
++		return error ? error : ENOTSUP;
++	}
++	uuid_string_t uuid;
++	uuid_unparse_upper(attr.f_uuid, uuid);
++	printf("QEMU_UNION: window=%s dev=%d,%d uuid=%s flags=0x%llx\n",
++	    vol->window, major(actual), minor(actual), uuid, (unsigned long long)vfs_flags(mp));
++	return strcmp(uuid, vol->uuid) ? ESTALE : 0;
++}
++
++static int
++qemu_union_check_paths(mount_t lower, vfs_context_t ctx)
++{
++	static const char *const paths[] = { "/sbin/launchd", "/usr/lib/dyld" };
++	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
++		vnode_t vp = NULLVP;
++		int error = vnode_lookup(paths[i], 0, &vp, ctx);
++		if (!error) {
++			error = vnode_isreg(vp) && vnode_mount(vp) == lower ? 0 : EXDEV;
++			vnode_put(vp);
++		}
++		if (error) {
++			printf("QEMU_UNION: OS path=%s error=%d\n", paths[i], error);
++			return error;
++		}
++	}
++	return 0;
++}
++
++static int
++qemu_union_read_cache(mount_t upper, vfs_context_t ctx)
++{
++	static const char path[] = "/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e";
++	static const char magic[] = "dyld_v1  arm64e"; /* 16 bytes including NUL */
++	char header[sizeof(magic)] = { 0 };
++	vnode_t vp = NULLVP;
++	int error = vnode_open(path, FREAD, 0, 0, &vp, ctx);
++	if (error) {
++		return error;
++	}
++	if (!vnode_isreg(vp) || vnode_mount(vp) != upper) {
++		error = EXDEV;
++	} else {
++		int resid = sizeof(header);
++		error = vn_rdwr(UIO_READ, vp, header, sizeof(header), 0, UIO_SYSSPACE, 0,
++		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++		if (!error && resid) {
++			error = EIO;
++		}
++		if (!error && memcmp(header, magic, sizeof(magic))) {
++			error = EFTYPE;
++		}
++		if (!error) {
++			printf("QEMU_UNION: path=%s offset=0 magic='%s'\n", path, header);
++		}
++	}
++	int close_error = vnode_close(vp, FREAD, ctx); /* drops both counts */
++	return error ? error : close_error;
++}
++
++static bool
++qemu_union_shared_root(vnode_t vp)
++{
++	proc_fdlock(kernproc);
++	bool shared = rootvnode == vp && kernproc->p_fd.fd_cdir == vp;
++	proc_fdunlock(kernproc);
++	return shared;
++}
++
++/* APFS user64 ABI used by the Diting and UniXNU SystemOS mounts. */
++static int
++qemu_union_mount(proc_t p, user_addr_t scratch, const char *path, vnode_t original, uint32_t vid)
++{
++	struct mount_args req = { .type = scratch + 0x100, .path = scratch + 0x120,
++		.flags = MNT_RDONLY | MNT_UNION, .data = scratch + 0x200 };
++	uint8_t payload[0x150] = { 0 };
++	user64_addr_t spec = scratch + 0x160;
++	uint64_t flags = MNT_RDONLY;
++	uint16_t mode = 1;
++	uint32_t anon = 99;
++	int32_t result = 0;
++	memcpy(payload, &spec, sizeof(spec));
++	memcpy(payload + 8, &flags, sizeof(flags));
++	memcpy(payload + 16, &mode, sizeof(mode));
++	memcpy(payload + 0x144, &anon, sizeof(anon));
++	memcpy(payload + 0x148, &anon, sizeof(anon));
++	int error;
++	if ((error = copyout("apfs", req.type, sizeof("apfs"))) ||
++	    (error = copyout("/", req.path, sizeof("/"))) ||
++	    (error = copyout(path, spec, strlen(path) + 1)) ||
++	    (error = copyout(payload, req.data, sizeof(payload)))) {
++		return error;
++	}
++	/* bsd_init assigned one usecount to both pointers. checkdirs drops two.
++	 * Drop the iocount before mount's own lookup of the same root. */
++	if ((error = vnode_getwithvid(original, vid))) {
++		return error;
++	}
++	error = qemu_union_shared_root(original) ? vnode_ref(original) : ESTALE;
++	vnode_put(original);
++	if (error) {
++		return error;
++	}
++	error = mount(p, &req, &result);
++	if (qemu_union_shared_root(original)) {
++		/* No switch, so checkdirs did not consume the extra usecount. */
++		vnode_rele(original);
++		return error ? error : ESTALE;
++	}
++	return error;
++}
++
++static int
++qemu_union_prepare(proc_t p, user_addr_t scratch, mach_vm_size_t page_size, const char **stage)
++{
++	struct qemu_union_volume os = { .window = "OS", .uuid = "67A26DB8-3EEB-461F-ADB1-98A968E4BA7F" };
++	struct qemu_union_volume sys = { .window = "SystemOS", .uuid = "A463D200-9507-4331-A640-2DA7B3CCF88C" };
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t original = NULLVP, top = NULLVP, device = NULLVP, covered = NULLVP;
++	int error;
++	*stage = "scratch";
++	if (!proc_is64bit(p) || !scratch || page_size < 0x350) {
++		return EINVAL;
++	}
++	*stage = "OS-media";
++	if ((error = qemu_union_resolve(&os, 0))) {
++		return error;
++	}
++	*stage = "SystemOS-media";
++	if ((error = qemu_union_resolve(&sys, 5000000000ULL))) {
++		return error;
++	}
++	if (os.dev == sys.dev || os.controller != sys.controller) {
++		return EXDEV;
++	}
++	*stage = "block-device";
++	if ((error = vnode_lookup(sys.path, VNODE_LOOKUP_NOFOLLOW_ANY, &device, ctx))) {
++		return error;
++	}
++	error = vnode_isblk(device) && vnode_specrdev(device) == sys.dev ? 0 : EXDEV;
++	vnode_put(device);
++	if (error) {
++		return error;
++	}
++	*stage = "OS-before";
++	if ((error = vnode_lookup("/", 0, &original, ctx))) {
++		return error;
++	}
++	mount_t lower = vnode_mount(original);
++	uint32_t vid = vnode_vid(original);
++	if (original != rootvnode || !vnode_isvroot(original) || vnode_mountedhere(original) ||
++	    !lower || (vfs_flags(lower) & MNT_UNION)) {
++		error = EBUSY;
++	} else {
++		error = qemu_union_check_mount(lower, &os, MNT_RDONLY | MNT_ROOTFS, ctx);
++	}
++	vnode_put(original);
++	if (error || (error = qemu_union_check_paths(lower, ctx))) {
++		return error;
++	}
++	*stage = "apfs-mount";
++	printf("QEMU_UNION: mount path=%s dev=%d,%d uuid=%s on /\n", sys.path,
++	    major(sys.dev), minor(sys.dev), sys.uuid);
++	if ((error = qemu_union_mount(p, scratch, sys.path, original, vid))) {
++		return error;
++	}
++	*stage = "root-topology";
++	if ((error = vnode_lookup("/", 0, &top, ctx))) {
++		return error;
++	}
++	mount_t upper = vnode_mount(top);
++	proc_fdlock(p);
++	bool correct_root = !p->p_fd.fd_rdir || p->p_fd.fd_rdir == top;
++	proc_fdunlock(p);
++	if (!correct_root || top != rootvnode || !vnode_isvroot(top) || top == original ||
++	    !upper || upper == lower) {
++		error = EXDEV;
++		goto out;
++	}
++	covered = vfs_vnodecovered(upper);
++	if (!covered || covered != original || vnode_vid(covered) != vid || vnode_mount(covered) != lower ||
++	    vnode_mountedhere(covered) != upper || (vfs_flags(lower) & MNT_UNION)) {
++		error = EXDEV;
++		goto out;
++	}
++	*stage = "SystemOS-after";
++	if ((error = qemu_union_check_mount(upper, &sys, MNT_RDONLY | MNT_UNION, ctx))) {
++		goto out;
++	}
++	*stage = "OS-after";
++	error = qemu_union_check_mount(lower, &os, MNT_RDONLY | MNT_ROOTFS, ctx);
++out:
++	if (covered) {
++		vnode_put(covered);
++	}
++	vnode_put(top);
++	if (error || (error = qemu_union_check_paths(lower, ctx))) {
++		return error;
++	}
++	*stage = "DSC-read";
++	return qemu_union_read_cache(upper, ctx);
++}
++#endif /* (DEVELOPMENT || DEBUG) && CONFIG_UNION_MOUNTS */
++
+ /*
+  * load_init_program
+  *
+@@ -8086,2 +8362,13 @@ load_init_program(proc_t p)
+ #endif /* CONFIG_MEMORYSTATUS */
++#if (DEVELOPMENT || DEBUG) && CONFIG_UNION_MOUNTS
++	if (qemu_union_enabled()) {
++		const char *stage = "prepare";
++		int mount_error = qemu_union_prepare(p, (user_addr_t)scratch_addr, map_page_size, &stage);
++		if (mount_error) {
++			printf("QEMU_UNION: failed stage=%s error=%d\n", stage, mount_error);
++			panic("QEMU SystemOS union failed before exec: %s (%d)", stage, mount_error);
++		}
++		printf("QEMU_UNION: verified lower=OS upper=SystemOS ro=1 launchd=OS dyld=OS dsc=SystemOS kernel_read=16\n");
++	}
++#endif /* (DEVELOPMENT || DEBUG) && CONFIG_UNION_MOUNTS */
+
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -113,6 +113,89 @@ extern "C" {
+ SECURITY_READ_ONLY_LATE(const char*) kdp_corefile_path = kIOCoreDumpPath;
+ #endif
+
++#if (DEVELOPMENT || DEBUG) && CONFIG_UNION_MOUNTS
++#include <sys/errno.h>
++
++/* QEMU 24B156: inspect the actual service chain, not a volume role or disk index. */
++static uint64_t
++qemu_union_controller(IOService *media, const char *window)
++{
++	OSSharedPtr<IORegistryEntry> node(media->copyParentEntry(gIOServicePlane), OSNoRetain);
++	for (unsigned depth = 0; node && depth < 64; ++depth) {
++		OSSharedPtr<IORegistryEntry> parent(node->copyParentEntry(gIOServicePlane), OSNoRetain);
++		if (node->metaCast("NativeMtkUfsBlock")) {
++			OSSharedPtr<OSObject> property(node->copyProperty("MtkUfsWindow"), OSNoRetain);
++			OSString *label = OSDynamicCast(OSString, property.get());
++			if (!label || !label->isEqualTo(window) || !parent || !parent->metaCast("NativeMtkUfs")) {
++				return 0;
++			}
++			return parent->getRegistryEntryID();
++		}
++		node = parent;
++	}
++	return 0;
++}
++
++/* Inside this file's extern "C" block. Return errno; never mutate the registry. */
++int
++IOQemuUnionVolume(const char *uuid, const char *window, uint64_t timeout,
++    dev_t *dev, uint64_t *controller, char *path, size_t size)
++{
++	OSSharedPtr<OSDictionary> match(IOService::serviceMatching("IOMedia"), OSNoRetain);
++	OSSharedPtr<OSDictionary> properties(OSDictionary::withCapacity(1), OSNoRetain);
++	OSSharedPtr<OSString> wanted(OSString::withCString(uuid), OSNoRetain);
++	if (!match || !properties || !wanted || !properties->setObject("UUID", wanted.get()) ||
++	    !match->setObject("IOPropertyMatch", properties.get())) {
++		return ENOMEM;
++	}
++	if (timeout) {
++		OSSharedPtr<IOService> ready(IOService::waitForMatchingService(match.get(), timeout), OSNoRetain);
++		if (!ready) {
++			return ETIMEDOUT;
++		}
++	}
++	OSSharedPtr<OSIterator> it(IOService::getMatchingServices(match.get()), OSNoRetain);
++	if (!it) {
++		return ENXIO;
++	}
++	OSObject *first = it->getNextObject();
++	OSSharedPtr<IOService> media(OSDynamicCast(IOService, first), OSRetain);
++	if (!media || media->isInactive() || !media->metaCast("IOMedia")) {
++		return ENXIO;
++	}
++	if (it->getNextObject() || !it->isValid()) {
++		return EBUSY;
++	}
++	OSSharedPtr<OSObject> idObj(media->copyProperty("UUID"), OSNoRetain);
++	OSSharedPtr<OSObject> nameObj(media->copyProperty(kIOBSDNameKey), OSNoRetain);
++	OSSharedPtr<OSObject> majorObj(media->copyProperty(kIOBSDMajorKey), OSNoRetain);
++	OSSharedPtr<OSObject> minorObj(media->copyProperty(kIOBSDMinorKey), OSNoRetain);
++	OSSharedPtr<OSObject> writable(media->copyProperty("Writable"), OSNoRetain);
++	OSString *identity = OSDynamicCast(OSString, idObj.get());
++	OSString *name = OSDynamicCast(OSString, nameObj.get());
++	OSNumber *mjr = OSDynamicCast(OSNumber, majorObj.get());
++	OSNumber *mnr = OSDynamicCast(OSNumber, minorObj.get());
++	if (!identity || !identity->isEqualTo(uuid) || !name || !mjr || !mnr ||
++	    mjr->unsigned64BitValue() > 0xff || mnr->unsigned64BitValue() > 0xffffff ||
++	    writable.get() != kOSBooleanFalse) {
++		return ENODEV;
++	}
++	const char *bsd = name->getCStringNoCopy();
++	if (!bsd || !name->getLength() || name->getLength() + sizeof("/dev/") > size ||
++	    strchr(bsd, '/') || !strcmp(bsd, ".") || !strcmp(bsd, "..")) {
++		return EINVAL;
++	}
++	*controller = qemu_union_controller(media.get(), window);
++	if (!*controller || media->isInactive()) {
++		return EXDEV;
++	}
++	*dev = makedev(mjr->unsigned32BitValue(), mnr->unsigned32BitValue());
++	strlcpy(path, "/dev/", size);
++	strlcat(path, bsd, size);
++	return 0;
++}
++#endif /* (DEVELOPMENT || DEBUG) && CONFIG_UNION_MOUNTS */
++
+ kern_return_t
+ IOKitBSDInit( void )
+ {

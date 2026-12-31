@@ -37,10 +37,12 @@
 #include <kern/clock.h>
 #include <kern/task.h>
 #define kprintf(...) IOLog(__VA_ARGS__)
+#if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-volatile"
 #pragma clang diagnostic ignored "-Wignored-attributes"
 #pragma clang diagnostic ignored "-Wextern-c-compat"
+#endif
 extern "C" {
 #define BSD_KERNEL_PRIVATE 1
 #include <sys/proc_internal.h>
@@ -53,7 +55,9 @@ extern "C" {
 #include <miscfs/devfs/devfs.h>
 #undef BSD_KERNEL_PRIVATE
 }
+#if defined(__clang__)
 #pragma clang diagnostic pop
+#endif
 
 extern "C" {
 // Exported for the boot-page / post-mortem inspector.  native_mtkufs_sectors is
@@ -2141,7 +2145,7 @@ bool NativeMtkUfs::readDeviceBlocksLocked(uint64_t lba, uint32_t blocks, void *o
 static bool unixnuWriteAllowed(uint64_t lba, uint32_t blocks)
 {
   // realme Neo7: the only writable range is the SHNGROOT manifest Log region.
-  // The OS/SystemOS containers stay read-only; Data/Export are absent.
+  // Export is not a write target despite its manifest flags; Data is absent.
   if (!gUnixnuVerified || blocks == 0) {
     return false;
   }
@@ -2949,10 +2953,10 @@ uint8_t gUnixnuManifest[4096];
 uint8_t gUnixnuProbe[4096];
 
 struct UnixnuRegion {
-  const char *name;
+  char name[32];
   uint64_t offset;
   uint64_t size;
-  bool found;
+  uint32_t flags;
 };
 
 bool nameIsXnu(const uint8_t *utf16)
@@ -3057,21 +3061,24 @@ bool NativeMtkUfs::selectXnuLayout()
     kprintf("NativeMtkUfs: xnu: manifest SHA-256 mismatch, xnu layout refused\n");
     return false;
   }
+  // D83 build-v5 SHNGROOT v1: exact entry order, zero-padded names and byte ranges.
+  // The manifest uses 512-byte logical sectors; LU2 and APFS use 4 KiB blocks.
+  static constexpr UnixnuRegion regions[] = {
+    {"Collection", 1048576ULL, 134217728ULL, 1U},
+    {"OS", 69022515200ULL, 10615783424ULL, 1U},
+    {"SystemOS", 79638298624ULL, 6331301888ULL, 1U},
+    {"App", 85969600512ULL, 16777216ULL, 1U},
+    {"Log", 68720525312ULL, 33554432ULL, 2U},
+    {"Export", 68754079744ULL, 268435456ULL, 2U},
+  };
   const uint32_t count = getLe32(gUnixnuManifest + 12);
   const uint64_t imageBytes = getLe64(gUnixnuManifest + 16);
-  if (count != 6 || imageBytes != 0x1405300000ULL || imageBytes > partitionBytes) {
+  if (count != sizeof(regions) / sizeof(regions[0]) ||
+      imageBytes != 0x1405300000ULL || imageBytes > partitionBytes) {
     kprintf("NativeMtkUfs: xnu: unexpected production manifest count=%u bytes=%llu\n",
             count, static_cast<unsigned long long>(imageBytes));
     return false;
   }
-  // D83 build-v5 SHNGROOT v1 uses 512-byte logical sectors. The QEMU LU2
-  // backends cover only the two APFS images, at these exact byte offsets.
-  UnixnuRegion regions[] = {
-    {"OS", 69022515200ULL, 10615783424ULL, false},
-    {"SystemOS", 79638298624ULL, 6331301888ULL, false},
-    {"Collection", 1048576ULL, 134217728ULL, false},
-  };
-  uint64_t logOffset = 0, logBytes = 0;
   for (uint32_t i = 0; i < count; ++i) {
     const uint8_t *e = gUnixnuManifest + 24 + 128U * i;
     char name[33];
@@ -3097,55 +3104,40 @@ bool NativeMtkUfs::selectXnuLayout()
         return false;
       }
     }
-    if (!strcmp(name, "Log")) {
-      if (flags != 2U || offset % 4096 || size % 4096) {
-        return false;
-      }
-      logOffset = offset;
-      logBytes = size;
-    }
-    for (UnixnuRegion &r : regions) {
-      if (strcmp(name, r.name) != 0) {
-        continue;
-      }
-      if (flags != 1U || sectorBytes != 512U || offset != r.offset || size != r.size) {
-        kprintf("NativeMtkUfs: xnu: region %s rejected\n", r.name);
-        return false;
-      }
-      r.found = true;
-      break;
-    }
-  }
-  for (const UnixnuRegion &r : regions) {
-    if (!r.found) {
-      kprintf("NativeMtkUfs: xnu: missing production region %s\n", r.name);
+    const UnixnuRegion &r = regions[i];
+    if (memcmp(e, r.name, sizeof(r.name)) != 0 || flags != r.flags || sectorBytes != 512U ||
+        offset != r.offset || size != r.size || offset % 4096 || size % 4096) {
+      kprintf("NativeMtkUfs: xnu: expected production region %u (%s), got %s block_size=%u\n",
+              i, r.name, name, sectorBytes);
       return false;
     }
   }
 
   // 3. Both 4 KiB APFS containers must fill their entire pinned region.
+  const UnixnuRegion *const apfs[] = {&regions[1], &regions[2]};  // OS, SystemOS
   uint64_t containerBlocks[2] = {0, 0};
   for (unsigned k = 0; k < 2; ++k) {
-    const uint64_t lba = kXnuFirstLba + regions[k].offset / 4096ULL;
-    containerBlocks[k] = regions[k].size / 4096ULL;
+    const uint64_t lba = kXnuFirstLba + apfs[k]->offset / 4096ULL;
+    containerBlocks[k] = apfs[k]->size / 4096ULL;
     if (!readDeviceBlocks(lba, 1, gUnixnuProbe) || memcmp(gUnixnuProbe + 0x20, "NXSB", 4) != 0 ||
         getLe32(gUnixnuProbe + 0x24) != 4096U || getLe64(gUnixnuProbe + 0x28) != containerBlocks[k]) {
       kprintf("NativeMtkUfs: xnu: %s region at lba %llu has invalid APFS geometry\n",
-              regions[k].name, static_cast<unsigned long long>(lba));
+              apfs[k]->name, static_cast<unsigned long long>(lba));
       return false;
     }
   }
 
   // 4. Commit both windows only after both checks pass. Log is not a nub.
-  windowBaseLba = kXnuFirstLba + regions[0].offset / 4096ULL;
+  windowBaseLba = kXnuFirstLba + apfs[0]->offset / 4096ULL;
   deviceBlocks = containerBlocks[0];
   mediaSectors = (deviceBlocks * 4096ULL) / 512ULL;
   native_mtkufs_sectors = mediaSectors;
-  systemOSBaseLba = kXnuFirstLba + regions[1].offset / 4096ULL;
+  systemOSBaseLba = kXnuFirstLba + apfs[1]->offset / 4096ULL;
   systemOSBlocks = containerBlocks[1];
-  if (logBytes >= 2ULL * 4096ULL) {
-    kLogWindowFirstLba = kXnuFirstLba + logOffset / 4096ULL;
-    kLogWindowBlocks = logBytes / 4096ULL;
+  const UnixnuRegion &log = regions[4];
+  if (log.size >= 2ULL * 4096ULL) {
+    kLogWindowFirstLba = kXnuFirstLba + log.offset / 4096ULL;
+    kLogWindowBlocks = log.size / 4096ULL;
     kLogWindowLastLba = kLogWindowFirstLba + kLogWindowBlocks - 1ULL;
   }
   gUnixnuVerified = true;

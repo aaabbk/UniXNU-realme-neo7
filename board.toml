@@ -140,7 +140,7 @@ title = "realme-neo7 UniXNU"
 timeout = 3
 # Chinese is this device repository's default boot-menu language.
 boot_menu_language = "zh-CN"
-kernel_args = ["-v", "serial=3", "debug=0x14e", "-enable_kprintf_spam", "ramoops=0x480f0000", "ramoops_size=0x80000", "yukino-unsealed-root=1"]
+kernel_args = ["-v", "serial=3", "debug=0x14e", "-enable_kprintf_spam", "ramoops=0x480f0000", "ramoops_size=0x80000", "yukino-unsealed-root=1", "qemu-systemos-union=1"]
 # Android chainload entry. The CI extracts the stock arm64 Image from the
 # captured boot partition (YukinoXNU inputs/realme-RE6022L1/boot.base.img);
 # embedding it in the payload means Android never reads UFS from this firmware.
