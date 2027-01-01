@@ -41,3 +41,7 @@ realme-neo7-nv-observe.patch
 # DEVELOPMENT: trace vnguard registration and both exact printf lines, then
 # platform matching and the existing bootlog writer's first round in pmsg.
 realme-neo7-vg-observe.patch
+
+# DEVELOPMENT: follow the lockdown-mode status LF and present results, then
+# trace EARLY_BOOT through P1 and correlate the bootlog worker's first entry.
+realme-neo7-lm-observe.patch
