@@ -29,3 +29,7 @@ realme-neo7-native-aes.patch
 # DEVELOPMENT/DEBUG: trace AppleImage4 startup and the NativeAES probe directly
 # in the ramoops pmsg ring, without going through the console.
 realme-neo7-stage-markers.patch
+
+# DEVELOPMENT: keep both text mirrors but skip ordinary VC dispatch from
+# commpage setup through MAC bootstrap. Record boundaries directly in pmsg.
+realme-neo7-display-window.patch

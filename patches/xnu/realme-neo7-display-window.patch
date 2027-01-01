@@ -1,0 +1,177 @@
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+index 26e76a4..95e3702 100644
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -8528,7 +8528,14 @@ OSKext::start(bool startDependenciesFlag)
+ 			result = source_corecrypto14_start_once(kmod_info, kmodStartData);
+ 		} else
+ #endif
+-		result = startfunc(kmod_info, kmodStartData);
++		{
++#if DEVELOPMENT
++			if (image4) {
++				realme_neo7_ramoops_mark("P1 K>\n");
++			}
++#endif
++			result = startfunc(kmod_info, kmodStartData);
++		}
+ #if DEVELOPMENT || DEBUG
+ 		if (image4) {
+ 			realme_neo7_trace_image4_random(false);
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+index 0901256..1c64bcb 100644
+--- a/osfmk/console/realme_neo7_display.c
++++ b/osfmk/console/realme_neo7_display.c
+@@ -760,6 +760,30 @@ realme_neo7_display_init(void)
+ 	return 0;
+ }
+ 
++#if DEVELOPMENT
++/* Only the first eight completed ordinary VC lines in this one boot window
++ * can replace a present's reload. Do not map, wait or schedule work here. */
++void
++realme_neo7_display_skipped_line(void)
++{
++	static unsigned int lines; /* serialized by the ordinary console drain */
++	if (lines >= 8) {
++		return;
++	}
++	if (++lines == 1) {
++		realme_neo7_ramoops_mark("P1 VC-LF\n");
++	}
++	if (neo7_init_state <= 0 || __atomic_exchange_n(&neo7_present_busy, 1, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	if (neo7_wdt_mapping) {
++		neo7_watchdog_pet();
++		neo7_barrier();
++	}
++	__atomic_store_n(&neo7_present_busy, 0, __ATOMIC_RELEASE);
++}
++#endif
++
+ /* Submit the current video-console framebuffer to the inherited CMD-mode DSI
+  * panel. Called from vcputc_options() on every completed line; never logs.
+  * The AP watchdog is reloaded as part of the same liveness proof the loader
+diff --git a/osfmk/console/realme_neo7_display.h b/osfmk/console/realme_neo7_display.h
+index b1688fd..b3b8a4a 100644
+--- a/osfmk/console/realme_neo7_display.h
++++ b/osfmk/console/realme_neo7_display.h
+@@ -7,4 +7,10 @@
+ int realme_neo7_display_init(void);
+ int realme_neo7_display_present(void);
+ 
++#if DEVELOPMENT
++#include <stdbool.h>
++void realme_neo7_console_quiet(bool quiet);
++void realme_neo7_display_skipped_line(void);
++#endif
++
+ #endif /* _OSFMK_CONSOLE_REALME_NEO7_DISPLAY_H_ */
+\ No newline at end of file
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index a5f33d5..b779efd 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -44,6 +44,10 @@
+ #include <vm/vm_map.h>
+ #include <console/video_console.h>
+ #include <console/serial_protos.h>
++#if DEVELOPMENT
++#include <console/realme_neo7_display.h>
++#include <kern/debug.h>
++#endif
+ #include <kern/startup.h>
+ #include <kern/thread.h>
+ #include <kern/cpu_data.h>
+@@ -153,6 +157,16 @@ static int nmi_counter           = 0;
+  */
+ static bool console_suspended = false;
+ 
++#if DEVELOPMENT
++static bool neo7_quiet_vc;
++
++void
++realme_neo7_console_quiet(bool quiet)
++{
++	__atomic_store_n(&neo7_quiet_vc, quiet, __ATOMIC_RELEASE);
++}
++#endif
++
+ /**
+  * Controls console output for underlying serial or video console.
+  * To be used only by core console and init accessors.
+@@ -279,6 +293,17 @@ _cnputc(char c, bool poll)
+ 	if (idx == VC_CONS_OPS && realme_neo7_is_image4_start_thread()) {
+ 		return;
+ 	}
++#endif
++#if DEVELOPMENT
++	/* Gate dispatch, not enqueue. Both text mirrors have already run.
++	 * Preserve polled, debugger, panic, suspend and interrupt output. */
++	if (idx == VC_CONS_OPS && !poll && __atomic_load_n(&neo7_quiet_vc, __ATOMIC_ACQUIRE) &&
++	    !console_suspended && !panic_active() && !ml_at_interrupt_context()) {
++		if (c == '\n') {
++			realme_neo7_display_skipped_line();
++		}
++		return;
++	}
+ #endif
+ 	/* Bracket only completed lines, after the ramoops mirror's newline. */
+ 	const char *lineExit __attribute__((cleanup(realme_neo7_image4_leave))) = NULL;
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+index d66701e..7af19c6 100644
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -87,6 +87,9 @@
+ #if DEVELOPMENT || DEBUG
+ #include <kern/realme_neo7_ramoops.h>
+ #endif
++#if DEVELOPMENT
++#include <console/realme_neo7_display.h>
++#endif
+ #include <kern/machine.h>
+ #include <kern/processor.h>
+ #include <kern/restartable.h>
+@@ -833,12 +836,41 @@ kernel_bootstrap_thread(void)
+ 	/*
+ 	 *	Initialize the shared region module.
+ 	 */
++#if DEVELOPMENT
++	realme_neo7_console_quiet(true);
++#if defined(__arm64__)
++	/* Sample the executing core, not the loader's requested affinity. */
++	uint64_t mpidr;
++	char entry[] = "P1+ mpidr=................\n";
++	__asm__ volatile ("mrs %0, MPIDR_EL1" : "=r" (mpidr));
++	for (unsigned int i = 0; i < 16; i++, mpidr >>= 4) {
++		entry[sizeof(entry) - 3 - i] = "0123456789abcdef"[mpidr & 15];
++	}
++	realme_neo7_ramoops_mark(entry);
++#else
++	realme_neo7_ramoops_mark("P1+\n");
++#endif
++#endif
+ 	vm_commpage_init();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("P1 data-\n");
++#endif
+ 	vm_commpage_text_init();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("P1 text-\n");
++#endif
+ 
+ #if CONFIG_MACF
+ 	kernel_bootstrap_log("mac_policy_initmach");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("P1 M>\n");
++#endif
+ 	mac_policy_initmach();
++#endif
++#if DEVELOPMENT
++	realme_neo7_console_quiet(false);
++#endif
++#if CONFIG_MACF
+ #if DEVELOPMENT || DEBUG
+ 	realme_neo7_ramoops_mark("M-\n");
+ #endif
