@@ -1,0 +1,34 @@
+diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
+--- a/bsd/kern/lockdown_mode.c
++++ b/bsd/kern/lockdown_mode.c
+@@ -23,5 +23,8 @@
+ #include <libkern/libkern.h>
+ #include <sys/sysctl.h>
++#include <sys/codesign.h>
++#include <sys/errno.h>
+ #include <sys/lockdown_mode.h>
++#include <IOKit/IOBSD.h>
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IOKitKeysPrivate.h>
+@@ -40,5 +43,21 @@
+ SYSCTL_DECL(_security_mac);
+ SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");
++
++/* 24B156 libsystem_darwin requires this name, not unrestricted access. */
++static int
++sysctl_lockdown_mode_state_public SYSCTL_HANDLER_ARGS
++{
++	if (req->newptr || (!csproc_get_platform_binary(current_proc()) &&
++	    !IOCurrentTaskHasEntitlement("com.apple.developer.lockdown-mode.state"))) {
++		return EPERM;
++	}
++
++	int state = get_lockdown_mode_state();
++	return SYSCTL_OUT(req, &state, sizeof(state));
++}
++SYSCTL_PROC(_security_mac, OID_AUTO, lockdown_mode_state_public,
++    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
++    sysctl_lockdown_mode_state_public, "I", "Public Lockdown Mode state");
+
+ __startup_func
+ void

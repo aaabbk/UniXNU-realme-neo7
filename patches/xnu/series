@@ -17,3 +17,7 @@ kernel-stack-shift.patch
 # CONFIG_XNU_EXTRA_LD_ARCHIVES; the read-only OS-only behaviour is in
 # drivers/NativeMtkUfs (see 文档/YukinoXNU/16-P3只读根主机审计.md).
 native-mtk-ufs-personality.patch
+# 24B156 read-only Lockdown Mode state query; platform/entitlement gates stay intact.
+qemu-lockdown-state-public.patch
+# 24B156 arm64 kernel shared-region extension for the dyld shared cache.
+qemu-shared-region-8gib.patch
