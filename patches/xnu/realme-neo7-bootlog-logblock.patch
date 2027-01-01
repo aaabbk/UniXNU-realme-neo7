@@ -52,10 +52,10 @@ index c3b6ac2..792fee9 100644
  		sync_internal();
 diff --git a/osfmk/kern/realme_neo7_bootlog.c b/osfmk/kern/realme_neo7_bootlog.c
 new file mode 100644
-index 0000000..294522e
+index 0000000..347479f
 --- /dev/null
 +++ b/osfmk/kern/realme_neo7_bootlog.c
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,428 @@
 +// SPDX-License-Identifier: MIT
 +/*
 + * Realme Neo7 (MT6989) persistent boot log on the xnu partition Log block.
@@ -74,6 +74,7 @@ index 0000000..294522e
 +#include <stdarg.h>
 +#include <string.h>
 +#include <kern/realme_neo7_bootlog.h>
++#include <kern/realme_neo7_ramoops.h>
 +#include <kern/thread.h>
 +#include <kern/clock.h>
 +#include <kern/misc_protos.h>
@@ -298,7 +299,7 @@ index 0000000..294522e
 +			}
 +			return;
 +		}
-+		IOSleep(1000);
++		IOSleep(10); /* Only until the platform and boot transport are available. */
 +	}
 +	if (blocks < kSlotFirst + kSlotBlocks || bootlog_panicked) {
 +		return;
@@ -370,6 +371,11 @@ index 0000000..294522e
 +		memcpy(bootlog_hdr_block, &bootlog_h, sizeof(bootlog_h));
 +		ok &= native_ufs_log_write(0, 1, bootlog_hdr_block);
 +		ok &= native_ufs_log_sync();
++#if DEVELOPMENT || DEBUG
++		if (bootlog_rounds == 1) {
++			realme_neo7_ramoops_mark(ok ? "U1 flush-ok\n" : "U1 flush-fail\n");
++		}
++#endif
 +
 +		if (!ok) {
 +			bootlog_errors = ++errors;

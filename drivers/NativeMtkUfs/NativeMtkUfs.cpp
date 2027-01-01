@@ -538,6 +538,11 @@ class NativeMtkUfs : public IOService {
   uint32_t hwMajor = 2;
   bool utpReady = false;
   bool online = false;
+  IOLock *bootGate = nullptr;
+  bool bootAttempted = false;
+  bool bootReady = false;
+  bool prepareTransport();
+  static NativeMtkUfs *claimTransport(NativeMtkUfs *candidate);
   uint8_t lastScsiSenseKey = 0xFF;
   using WindowRole = NativeMtkUfsBlock::Role;
   bool publishWindow(WindowRole role);
@@ -600,6 +605,8 @@ class NativeMtkUfs : public IOService {
   uint32_t utpCommandType(bool deviceManagement) const;
 
 public:
+  static NativeMtkUfs *bootTransport();
+  bool prepareOnce();
   IOService *probe(IOService *provider, SInt32 *score) override;
   bool start(IOService *provider) override;
   void stop(IOService *provider) override;
@@ -638,7 +645,17 @@ const OSMetaClass *gMtkUfsStorageParent = nullptr;
 
 namespace {
 
-NativeMtkUfs *gBlockMedia;
+// One physical controller. Pin its owner for the boot: an early writer can
+// outlive a failed IOBSD attachment, and the host can retain DMA addresses.
+NativeMtkUfs *gBootOwner;
+bool gTransportStopped;
+
+NativeMtkUfs *activeTransport()
+{
+  NativeMtkUfs *owner = __atomic_load_n(&gBootOwner, __ATOMIC_ACQUIRE);
+  return __atomic_load_n(&gTransportStopped, __ATOMIC_ACQUIRE) ? nullptr : owner;
+}
+
 // Both published windows share one UTP tag and one bounce buffer, so all
 // device reads are serialized through this lock.
 IOLock *gUtpGate = nullptr;
@@ -837,8 +854,41 @@ uint32_t NativeMtkUfs::utpCommandType(bool deviceManagement) const
 }
 
 // ---------------------------------------------------------------------------
-// Probe
+// Transport ownership is independent of IOStorageFamily and BSD. The bootlog
+// thread may race a normal IOBSD probe; only the winner can touch hardware.
 // ---------------------------------------------------------------------------
+NativeMtkUfs *NativeMtkUfs::claimTransport(NativeMtkUfs *candidate)
+{
+  NativeMtkUfs *owner = activeTransport();
+  if (owner) {
+    return owner;
+  }
+  candidate->bootGate = IOLockAlloc();
+  if (!candidate->bootGate) {
+    return activeTransport();
+  }
+  if (__atomic_compare_exchange_n(&gBootOwner, &owner, candidate, false,
+                                  __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    candidate->retain();
+    return candidate;
+  }
+  return activeTransport();
+}
+
+NativeMtkUfs *NativeMtkUfs::bootTransport()
+{
+  // The thread exists before InitIOKit. Wait for platform matching, after
+  // machine lockdown and IOMapper::setMapperRequired, before allocating DMA.
+  if (!IOService::getPlatform() || __atomic_load_n(&gTransportStopped, __ATOMIC_ACQUIRE)) {
+    return nullptr;
+  }
+  if (NativeMtkUfs *owner = activeTransport()) {
+    return owner;
+  }
+  OSSharedPtr<NativeMtkUfs> candidate(new NativeMtkUfs, OSNoRetain);
+  return candidate && candidate->init(nullptr) ? claimTransport(candidate.get()) : nullptr;
+}
+
 IOService *NativeMtkUfs::probe(IOService *provider, SInt32 *score)
 {
 	native_mtkufs_probe_calls = native_mtkufs_probe_calls + 1;
@@ -847,9 +897,20 @@ IOService *NativeMtkUfs::probe(IOService *provider, SInt32 *score)
 	if (score) {
 		*score = 1000;
 	}
-	/* Attached to IOResources/IOBSD so the console already exists. */
 	kprintf("NativeMtkUfs: stage 1 probe reached\n");
-	return this;
+	NativeMtkUfs *owner = claimTransport(this);
+	if (!owner || owner == this) {
+		return owner;
+	}
+	// IOService::probe may return a different instance for start(). Preserve
+	// the matching personality (especially the category) on the early owner.
+	OSDictionary *properties = dictionaryWithProperties();
+	if (!properties) {
+		return nullptr;
+	}
+	owner->setPropertyTable(properties);
+	properties->release();
+	return owner;
 }
 
 // ---------------------------------------------------------------------------
@@ -2358,9 +2419,11 @@ extern "C" int native_ufs_log_open(uint64_t *firstLba, uint64_t *blocks, const c
   const char *reason = "";
   int ok = 0;
   native_mtkufs_log_open_attempts = native_mtkufs_log_open_attempts + 1;
-  NativeMtkUfs *drv = gBlockMedia;
+  NativeMtkUfs *drv = NativeMtkUfs::bootTransport();
   if (!drv) {
-    reason = "no root layout";
+    reason = __atomic_load_n(&gTransportStopped, __ATOMIC_ACQUIRE) ? "transport stopped" : "no root layout";
+  } else if (!drv->prepareOnce()) {
+    reason = "transport failed";
   } else if (gLogOpen) {
     reason = "already open";
   } else if (!gUnixnuVerified || kLogWindowBlocks < 2) {
@@ -2394,7 +2457,8 @@ extern "C" int native_ufs_log_open(uint64_t *firstLba, uint64_t *blocks, const c
 
 extern "C" int native_ufs_log_write(uint64_t rel, uint32_t blocks, const void *src)
 {
-  if (!gLogOpen || !gBlockMedia || !src || blocks == 0) {
+  NativeMtkUfs *drv = activeTransport();
+  if (!gLogOpen || !drv || !src || blocks == 0) {
     return 0;
   }
   if (rel >= gLogBlocks || blocks > gLogBlocks - rel) {
@@ -2404,7 +2468,7 @@ extern "C" int native_ufs_log_write(uint64_t rel, uint32_t blocks, const void *s
   while (blocks) {
     const uint32_t chunk = blocks > kDataBytes / 4096
         ? static_cast<uint32_t>(kDataBytes / 4096) : blocks;
-    if (!gBlockMedia->logWriteBlocks(gLogFirstLba + rel, chunk, src)) {
+    if (!drv->logWriteBlocks(gLogFirstLba + rel, chunk, src)) {
       native_mtkufs_log_errors = native_mtkufs_log_errors + 1;
       return 0;
     }
@@ -2418,10 +2482,11 @@ extern "C" int native_ufs_log_write(uint64_t rel, uint32_t blocks, const void *s
 
 extern "C" int native_ufs_log_sync(void)
 {
-  if (!gLogOpen || !gBlockMedia) {
+  NativeMtkUfs *drv = activeTransport();
+  if (!gLogOpen || !drv) {
     return 0;
   }
-  return gBlockMedia->syncDeviceCache() ? 1 : 0;
+  return drv->syncDeviceCache() ? 1 : 0;
 }
 
 // Panic fast path: take the UTP gate with TryLock so a dead or wedged owner can
@@ -2432,7 +2497,7 @@ extern "C" int native_ufs_log_panic(void)
   if (gLogPanicHeld) {
     return 1;
   }
-  if (!gLogOpen || !gBlockMedia || !gUtpGate) {
+  if (!gLogOpen || !activeTransport() || !gUtpGate) {
     return 0;
   }
   if (!IOLockTryLock(gUtpGate)) {
@@ -2760,7 +2825,6 @@ bool NativeMtkUfs::publishWindow(WindowRole role)
     return false;
   }
   if (primary) {
-    gBlockMedia = this; // bounded Log hooks still refer to the transport
     online = true;
   }
   block->registerService(); // attach retains both objects until detach
@@ -3151,13 +3215,25 @@ bool NativeMtkUfs::selectXnuLayout()
   return true;
 }
 
-bool NativeMtkUfs::start(IOService *provider)
+bool NativeMtkUfs::prepareOnce()
 {
-  kprintf("NativeMtkUfs: REALME-P3 start (xnu layout; read-only OS + SystemOS)\n");
-  ufsProvider = provider;
-  if (!IOService::start(provider)) {
+  if (!bootGate || activeTransport() != this) {
     return false;
   }
+  // A distinct sleepable lock: layout reads themselves acquire gUtpGate.
+  IOLockLock(bootGate);
+  if (!bootAttempted) {
+    bootAttempted = true;
+    kprintf("NativeMtkUfs: preparing boot transport\n");
+    bootReady = prepareTransport();
+  }
+  const bool ready = bootReady && activeTransport() == this;
+  IOLockUnlock(bootGate);
+  return ready;
+}
+
+bool NativeMtkUfs::prepareTransport()
+{
   if (native_mtkufs_stage < 1) {
     native_mtkufs_stage = 1;
   }
@@ -3203,6 +3279,16 @@ bool NativeMtkUfs::start(IOService *provider)
     kprintf("NativeMtkUfs: xnu layout not verified; refusing to publish\n");
     return false;
   }
+  return true;
+}
+
+bool NativeMtkUfs::start(IOService *provider)
+{
+  kprintf("NativeMtkUfs: REALME-P3 start (xnu layout; read-only OS + SystemOS)\n");
+  ufsProvider = provider;
+  if (!IOService::start(provider) || !prepareOnce()) {
+    return false;
+  }
 
   // Keep OS first. Never tear down a live OS nub on a secondary attach failure.
   if (!registerMtkUfsStorageClasses() || !publishWindow(WindowRole::OS)) {
@@ -3221,8 +3307,8 @@ bool NativeMtkUfs::start(IOService *provider)
 void NativeMtkUfs::stop(IOService *provider)
 {
   online = false;
-  if (gBlockMedia == this) {
-    gBlockMedia = nullptr;
+  if (activeTransport() == this) {
+    __atomic_store_n(&gTransportStopped, true, __ATOMIC_RELEASE);
   }
   // TODO(spec §2.7): no link/clock/power-down sequence is performed on stop.
   // The boot chain and EL3 own the device power state; tearing the controller
@@ -3233,6 +3319,10 @@ void NativeMtkUfs::stop(IOService *provider)
 
 void NativeMtkUfs::free()
 {
+  if (bootGate) {
+    IOLockFree(bootGate);
+    bootGate = nullptr;
+  }
   if (hostMemory) {
     hostMemory->release();
     hostMemory = nullptr;

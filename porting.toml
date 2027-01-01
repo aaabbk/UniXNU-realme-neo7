@@ -87,6 +87,7 @@ limits = ["The migrated source is not built or device-tested in this change; QEM
 next_action = ["After lead approval, run the separately authorized build and record the resulting commit/profile; only then perform the owner-controlled hardware boot and keep P4 qualification blocked until its evidence exists."]
 evidence = [
   { kind = "source", reference = "drivers/NativeMtkUfs/NativeMtkUfs.cpp", result = "Migrated 24B156 source retains GPT/manifest/APFS geometry checks, bounded read-only windows and failure refusal; no hardware result is claimed." },
+  { kind = "source", reference = "drivers/NativeMtkUfs/NativeMtkUfs.cpp", result = "The bootlog thread can prepare one transport after platform matching without waiting for IOBSD. Only the verified Log window is writable; IOBSD still owns deferred storage registration and both read-only nubs. Earlier persistence is not device-verified." },
   { kind = "source", reference = "drivers/NativeMtkUfs/NativeMtkUfsBlock.h", result = "Migrated source declares immutable OS/SystemOS block windows with write protection; ABI and device matching remain unverified until an approved build/run." },
   { kind = "source", reference = "scripts/build-native-mtk-ufs.py", result = "Migrated 24B156 builder and object-target checks are source-reviewed only; no local or CI build was run in this migration." },
 ]
