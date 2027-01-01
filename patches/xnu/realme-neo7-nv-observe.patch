@@ -1,0 +1,465 @@
+diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
+--- a/iokit/Kernel/IONVRAM.cpp
++++ b/iokit/Kernel/IONVRAM.cpp
+@@ -1372,8 +1372,14 @@
+ 	// For other targets, iBoot clears all the persistent variables
+ 	// So xnu only needs to clear the common region
+ 	entry = IORegistryEntry::fromPath("/product", gIODTPlane);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(entry ? "NV2+\n" : "NV2-\n");
++#endif
+ 	if (entry) {
+ 		prop = entry->copyProperty("ephemeral-data-mode");
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("NV3\n");
++#endif
+ 		if (prop) {
+ 			data = OSDynamicCast(OSData, prop.get());
+ 			if (data) {
+@@ -1382,9 +1388,15 @@
+ 		}
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV4\n");
++#endif
+ 	require_action(ephDM != 0, exit, DEBUG_ALWAYS("ephemeral-data-mode not supported\n"));
+ 	require_action(getSystemPartitionActive(), exit, DEBUG_ALWAYS("No system region, no need to clear\n"));
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NA!\n");
++#endif
+ 	if (PE_parse_boot_argn("epdm-skip-nvram", &skip, sizeof(skip))) {
+ 		require_action(!(gInternalBuild && (skip == 1)), exit, DEBUG_ALWAYS("Internal build + epdm-skip-nvram set to true, skip nvram clearing\n"));
+ 	}
+@@ -1413,6 +1425,9 @@
+ 	}
+ 
+ exit:
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV5\n");
++#endif
+ 	return ret;
+ }
+ 
+@@ -1508,7 +1523,13 @@
+ 
+ 	// This will load the proxied variable data which will call back into
+ 	// IODTNVRAM for the variable sets which will also update the system/common services
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NF+\n");
++#endif
+ 	initImageFormat();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NF-\n");
++#endif
+ 
+ 	version = OSNumber::withNumber(_format->getVersion(), 32);
+ 	_diags->setProperty(kCurrentNVRAMVersionKey, version.get());
+@@ -1610,14 +1631,26 @@
+ 		_format = IONVRAMV3Handler::init(this, image, size);
+ 		require_action(_format, skip, panic("IONVRAMV3Handler creation failed\n"));
+ 	} else {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("NC+\n");
++#endif
+ 		_format = IONVRAMCHRPHandler::init(this, image, size);
+ 		require_action(_format, skip, panic("IONVRAMCHRPHandler creation failed\n"));
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NT+\n");
++#endif
+ 	status = _format->unserializeVariables();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NT-\n");
++#endif
+ 	verify_noerr_action(status, DEBUG_ERROR("Failed to unserialize variables, status=%08x\n", status));
+ 
+ 	status = _format->getVarDict(localVariables);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NG-\n");
++#endif
+ 	verify_noerr_action(status, DEBUG_ERROR("Failed to get variable dictionary, status=%08x\n", status));
+ 
+ 	dumpDict(localVariables);
+diff --git a/iokit/Kernel/IONVRAMCHRPHandler.cpp b/iokit/Kernel/IONVRAMCHRPHandler.cpp
+--- a/iokit/Kernel/IONVRAMCHRPHandler.cpp
++++ b/iokit/Kernel/IONVRAMCHRPHandler.cpp
+@@ -581,9 +581,18 @@
+ 		}
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV0\n");
++#endif
+ 	DEBUG_ALWAYS("_commonSize %#x, _systemSize %#x\n", _commonPartitionSize, _systemPartitionSize);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV1\n");
++#endif
+ 
+ 	ret = handleEphDM();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV6\n");
++#endif
+ 	verify_noerr_action(ret, panic("handleEphDM failed with ret=%08x", ret));
+ 
+ 	DEBUG_INFO("_commonUsed %#x, _systemUsed %#x\n", _commonUsed, _systemUsed);
+@@ -598,6 +607,9 @@
+ 		DEBUG_INFO("%s=%u\n", kNVRAMCommonUsedKey, getCommonUsed());
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV7\n");
++#endif
+ 	// Create the boot-args property if it is not in the dictionary.
+ 	if (_provider->getProperty(kIONVRAMBootArgsKey) == nullptr) {
+ 		propSymbol = OSSymbol::withCString(kIONVRAMBootArgsKey);
+@@ -609,6 +621,9 @@
+ 	_newData = true;
+ 
+ 	DEBUG_INFO("%s _varDict=%p\n", __FUNCTION__, _varDict ? _varDict.get() : nullptr);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV8\n");
++#endif
+ 
+ 	return ret;
+ }
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -158,6 +158,47 @@
+ static bool console_suspended = false;
+ 
+ #if DEVELOPMENT
++/* Follow the formatted line's own LF, not the next newline on this CPU.
++ * Two independent single-entry tags allow deferred size and EphDM output.
++ * Addresses are compared only, never dereferenced or printed. Concurrent
++ * same-kind messages can displace a tag; this is not a reliable event log. */
++struct neo7_nv_line {
++	const char *printbuf;
++	int ring_byte; /* 1-based, zero means no pending LF */
++};
++static struct neo7_nv_line neo7_nv_size, neo7_nv_eph;
++static const char *neo7_nv_lf;
++static thread_t neo7_nv_thread;
++
++void
++realme_neo7_nv_printbuf(const char *buffer, bool sizes)
++{
++	struct neo7_nv_line *line = sizes ? &neo7_nv_size : &neo7_nv_eph;
++	__atomic_store_n(&line->printbuf, buffer, __ATOMIC_RELAXED);
++}
++
++bool
++realme_neo7_nv_dispatching(void)
++{
++	thread_t owner = __atomic_load_n(&neo7_nv_thread, __ATOMIC_RELAXED);
++	return owner != THREAD_NULL && owner == current_thread() &&
++	       !ml_at_interrupt_context() && !panic_active();
++}
++
++/* The existing write lock still protects the drained range from reuse here.
++ * Each flush_buf stops before wrap. Consume the ticket even for a mismatch. */
++static inline int
++neo7_nv_take(struct neo7_nv_line *line, ptrdiff_t first, int count)
++{
++	int byte = __atomic_load_n(&line->ring_byte, __ATOMIC_ACQUIRE);
++	if (byte <= first || byte > first + count) {
++		return -1;
++	}
++	__atomic_store_n(&line->ring_byte, 0, __ATOMIC_RELAXED);
++	return (int)(byte - first - 1);
++}
++#endif
++#if DEVELOPMENT
+ static bool neo7_quiet_vc;
+ 
+ void
+@@ -280,6 +321,11 @@
+ 	if (c != '\r') {
+ 		realme_neo7_ramoops_putc(c);
+ 		realme_neo7_bootlog_putc(c);
++#if DEVELOPMENT
++		if (c == '\n' && realme_neo7_nv_dispatching()) {
++			realme_neo7_ramoops_mark("NLF\n");
++		}
++#endif
+ 	}
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
+ 	bool in_debugger = (kernel_debugger_entry_count > 0);
+@@ -315,6 +361,11 @@
+ 
+ 	if (c == '\n') {
+ 		_cnputc('\r', poll);
++#if DEVELOPMENT
++		if (realme_neo7_nv_dispatching()) {
++			realme_neo7_ramoops_mark("NCR\n");
++		}
++#endif
+ 	}
+ 
+ 	cons_ops[idx].putc(c, poll);
+@@ -343,7 +394,20 @@
+ 	assert(c != NULL);
+ 
+ 	while (size-- > 0) {
++#if DEVELOPMENT
++		const bool nvLF = *c == '\n' && c == __atomic_load_n(&neo7_nv_lf, __ATOMIC_RELAXED) &&
++		    !ml_at_interrupt_context() && !panic_active();
++		if (nvLF) {
++			__atomic_store_n(&neo7_nv_thread, current_thread(), __ATOMIC_RELAXED);
++		}
++#endif
+ 		_cnputc(*c, poll);
++#if DEVELOPMENT
++		if (nvLF) {
++			__atomic_store_n(&neo7_nv_thread, THREAD_NULL, __ATOMIC_RELAXED);
++			realme_neo7_ramoops_mark("NL-\n");
++		}
++#endif
+ 		c++;
+ 	}
+ }
+@@ -482,6 +546,9 @@
+ 			}
+ 		}
+ 
++#if DEVELOPMENT
++		int nvSizeLF = -1, nvEphLF = -1;
++#endif
+ 		/* Try small chunk at a time, so we allow writes from other cpus into the buffer. */
+ 		nchars_out = MIN(console_ring.used, (int)sizeof(flush_buf));
+ 
+@@ -499,6 +566,10 @@
+ 		if (nchars_out > 0) {
+ 			memcpy(flush_buf, console_ring.read_ptr, nchars_out);
+ 			const ptrdiff_t read_index = console_ring.read_ptr - console_ring.buffer;
++#if DEVELOPMENT
++			nvSizeLF = neo7_nv_take(&neo7_nv_size, read_index, nchars_out);
++			nvEphLF = neo7_nv_take(&neo7_nv_eph, read_index, nchars_out);
++#endif
+ 			console_ring.read_ptr = console_ring.buffer + ((read_index + nchars_out) % console_ring.len);
+ 			console_ring.used -= nchars_out;
+ 		}
+@@ -513,11 +584,30 @@
+ 		 */
+ 		if (nchars_out > 0) {
+ 			total_chars_out += nchars_out;
++#if DEVELOPMENT
++			/* Both messages are longer than one 16-byte drain chunk. */
++			const int nvOffset = nvSizeLF >= 0 ? nvSizeLF : nvEphLF;
++			if (nvOffset >= 0 && !in_debugger && !console_suspended) {
++				__atomic_store_n(&neo7_nv_lf, &flush_buf[nvOffset], __ATOMIC_RELAXED);
++			}
++#endif
+ 			_cnputs(flush_buf, nchars_out, console_suspended);
++#if DEVELOPMENT
++			if (nvOffset >= 0) {
++				__atomic_store_n(&neo7_nv_lf, NULL, __ATOMIC_RELAXED);
++			}
++#endif
+ 		}
+ 
+ 		if (__probable(!in_debugger)) {
+ 			lck_mtx_unlock(&console_ring.flush_lock);
++#if DEVELOPMENT
++			/* Do not splice a marker into the next line of a coalesced drain. */
++			if (nchars_out > 0 && (nvSizeLF == nchars_out - 1 || nvEphLF == nchars_out - 1) &&
++			    flush_buf[nchars_out - 1] == '\n') {
++				realme_neo7_ramoops_mark(nvSizeLF >= 0 ? "ND1\n" : "ND2\n");
++			}
++#endif
+ 		}
+ 
+ 		/**
+@@ -587,6 +677,18 @@
+ 	}
+ 
+ 	assert(str != NULL);
++#if DEVELOPMENT
++	struct neo7_nv_line *nvLine = NULL;
++	if (size > 0 && size <= CPU_CONS_BUF_SIZE) {
++		if (str == __atomic_load_n(&neo7_nv_size.printbuf, __ATOMIC_RELAXED) && str[size - 1] == '\n') {
++			nvLine = &neo7_nv_size;
++			realme_neo7_ramoops_mark("NW1\n");
++		} else if (str == __atomic_load_n(&neo7_nv_eph.printbuf, __ATOMIC_RELAXED) && str[size - 1] == '\n') {
++			nvLine = &neo7_nv_eph;
++			realme_neo7_ramoops_mark("NW2\n");
++		}
++	}
++#endif
+ 
+ 	char *write_ptr = NULL;
+ 	int chunk_size = CPU_CONS_BUF_SIZE;
+@@ -604,7 +706,19 @@
+ 		 *    mutex and preemption is disabled in the PPL, any writes must go
+ 		 *    directly to the hardware device.
+ 		 */
++#if DEVELOPMENT
++		if (nvLine != NULL) {
++			realme_neo7_ramoops_mark("NX+\n");
++			__atomic_store_n(&neo7_nv_lf, &str[size - 1], __ATOMIC_RELAXED);
++		}
++#endif
+ 		_cnputs(str, size, true);
++#if DEVELOPMENT
++		if (nvLine != NULL) {
++			__atomic_store_n(&neo7_nv_lf, NULL, __ATOMIC_RELAXED);
++			realme_neo7_ramoops_mark("NX-\n");
++		}
++#endif
+ 		return;
+ 	} else if (__improbable(!console_io_allowed())) {
+ 		return;
+@@ -638,14 +752,36 @@
+ 			console_ring_put(&write_ptr, str[i]);
+ 		}
+ 
++#if DEVELOPMENT
++		if (nvLine != NULL && size == chunk_size) {
++			/* write_ptr is just past LF; at wrap LF occupies the last byte. */
++			int end = (int)(write_ptr - console_ring.buffer);
++			__atomic_store_n(&nvLine->ring_byte, end ? end : console_ring.len, __ATOMIC_RELEASE);
++		}
++#endif
+ 		console_ring_unreserve_space();
+ 		str = &str[i];
+ 		size -= chunk_size;
+ 	}
+ 
++#if DEVELOPMENT
++	if (nvLine != NULL) {
++		realme_neo7_ramoops_mark("NQ-\n");
++	}
++#endif
+ 	/* Do good faith flush if preemption is not disabled */
+ 	if (get_preemption_level() == 0) {
++#if DEVELOPMENT
++		if (nvLine != NULL) {
++			realme_neo7_ramoops_mark("ND+\n");
++		}
++#endif
+ 		console_ring_try_empty(true);
++#if DEVELOPMENT
++		if (nvLine != NULL) {
++			realme_neo7_ramoops_mark("ND-\n");
++		}
++#endif
+ 	}
+ }
+ 
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1320,6 +1320,12 @@
+ #endif
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
+ 	if (gc_initialized && gc_enabled) {
++#if DEVELOPMENT
++		const bool nvLF = c == '\n' && realme_neo7_nv_dispatching();
++		if (nvLF) {
++			realme_neo7_ramoops_mark("NVL\n");
++		}
++#endif
+ 		REALME_NEO7_IMAGE4_STEP("VL?");
+ 		VCPUTC_LOCK_LOCK();
+ 		REALME_NEO7_IMAGE4_STEP("VL+");
+@@ -1349,6 +1355,11 @@
+ 		if (c == '\n') {
+ 			REALME_NEO7_IMAGE4_STEP("VD+");
+ 			(void)realme_neo7_display_present();
++#if DEVELOPMENT
++			if (nvLF) {
++				realme_neo7_ramoops_mark("NP-\n");
++			}
++#endif
+ 			REALME_NEO7_IMAGE4_STEP("VD-");
+ 		}
+ 	}
+diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
+--- a/iokit/Kernel/IOLib.cpp
++++ b/iokit/Kernel/IOLib.cpp
+@@ -1559,6 +1559,17 @@
+ void
+ _IOLogv(const char *format, va_list ap, void *caller)
+ {
++#if DEVELOPMENT
++	/* DEBUG_ALWAYS supplies these literal formats. Never inspect the va_list. */
++	const bool nvPrefix = format && format[0] == '%';
++	const bool nvSize = nvPrefix && !strcmp(format, "%s:%s:%u - _commonSize %#x, _systemSize %#x\n");
++	const bool nvUnsupported = nvPrefix && !strcmp(format, "%s:%s:%u - ephemeral-data-mode not supported\n");
++	const bool nvNoSystem = nvPrefix && !strcmp(format, "%s:%s:%u - No system region, no need to clear\n");
++	const bool nvLog = nvSize || nvUnsupported || nvNoSystem;
++	if (nvLog) {
++		realme_neo7_ramoops_mark(nvSize ? "NS+\n" : (nvUnsupported ? "NU+\n" : "NZ+\n"));
++	}
++#endif
+ #if DEVELOPMENT || DEBUG
+ 	const bool traceMagazine = realme_neo7_magazine_log(format, ap);
+ 	if (traceMagazine) {
+@@ -1577,15 +1588,35 @@
+ 	os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, format, ap, caller);
+ #pragma clang diagnostic pop
+ 
++#if DEVELOPMENT
++	if (nvLog) {
++		realme_neo7_ramoops_mark("NO-\n");
++	}
++#endif
+ 	if (!disable_iolog_serial_output) {
++#if DEVELOPMENT
++		if (nvLog) {
++			realme_neo7_nv_printbuf(info_data.str, nvSize);
++		}
++#endif
+ 		__doprnt(format, ap2, console_printbuf_putc, &info_data, 16, TRUE);
+ 		console_printbuf_clear(&info_data);
++#if DEVELOPMENT
++		if (nvLog) {
++			realme_neo7_nv_printbuf(nullptr, nvSize);
++		}
++#endif
+ 	}
+ 	va_end(ap2);
+ 
+ 	assertf(ml_get_interrupts_enabled() || ml_is_quiescing() ||
+ 	    debug_mode_active() || !gCPUsRunning,
+ 	    "IOLog called with interrupts disabled");
++#if DEVELOPMENT
++	if (nvLog) {
++		realme_neo7_ramoops_mark("NI-\n");
++	}
++#endif
+ #if DEVELOPMENT || DEBUG
+ 	if (traceMagazine) {
+ 		realme_neo7_ramoops_mark("LG-\n");
+diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
+--- a/osfmk/kern/realme_neo7_ramoops.h
++++ b/osfmk/kern/realme_neo7_ramoops.h
+@@ -16,6 +16,10 @@
+ void realme_neo7_ramoops_putc(char c);
+ #if DEVELOPMENT || DEBUG
+ void realme_neo7_ramoops_mark(const char *text);
++#if DEVELOPMENT
++void realme_neo7_nv_printbuf(const char *buffer, bool sizes);
++bool realme_neo7_nv_dispatching(void);
++#endif
+ void realme_neo7_trace_image4_random(bool enable);
+ bool realme_neo7_is_image4_start_thread(void);
+ 
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+--- a/osfmk/console/realme_neo7_display.c
++++ b/osfmk/console/realme_neo7_display.c
+@@ -792,6 +792,11 @@
+ int
+ realme_neo7_display_present(void)
+ {
++#if DEVELOPMENT
++	if (realme_neo7_nv_dispatching()) {
++		realme_neo7_ramoops_mark("NP+\n");
++	}
++#endif
+ 	REALME_NEO7_IMAGE4_SCOPE("DS");
+ 	int status;
+ 
