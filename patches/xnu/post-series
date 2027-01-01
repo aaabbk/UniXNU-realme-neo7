@@ -37,3 +37,7 @@ realme-neo7-display-window.patch
 # DEVELOPMENT: correlate CHRP/EphDM calls with their own console LF, drain
 # and present boundaries. Requires the stage markers and display window.
 realme-neo7-nv-observe.patch
+
+# DEVELOPMENT: trace vnguard registration and both exact printf lines, then
+# platform matching and the existing bootlog writer's first round in pmsg.
+realme-neo7-vg-observe.patch

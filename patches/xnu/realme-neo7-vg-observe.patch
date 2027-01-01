@@ -1,0 +1,1153 @@
+diff --git a/security/mac_base.c b/security/mac_base.c
+--- a/security/mac_base.c
++++ b/security/mac_base.c
+@@ -100,6 +100,9 @@
+ #if CONFIG_MACF
+ #include <security/mac.h>
+ #include <security/mac_policy.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <security/mac_framework.h>
+ #include <security/mac_internal.h>
+ #include <security/mac_mach_internal.h>
+@@ -425,6 +428,9 @@
+ 	struct mac_label_listeners_t mlls = SLIST_HEAD_INITIALIZER(mlls);
+ 
+ 	mpc = mac_get_mpc(handle);
++#if DEVELOPMENT
++	const bool vg = strcmp(mpc->mpc_name, "vnguard") == 0;
++#endif
+ 
+ 	if (mpc->mpc_labelnames == NULL) {
+ 		return;
+@@ -446,15 +452,45 @@
+ 	 * give up the lock, or allocate with the lock held.
+ 	 */
+ 	for (uint32_t idx = 0; idx < mpc->mpc_labelname_count; idx++) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Ge+\n");
++		}
++#endif
+ 		mle = kalloc_type(struct mac_label_element, Z_WAITOK_ZERO_NOFAIL);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark(mle ? "Ge1\n" : "Ge0\n");
++		}
++#endif
+ 		SLIST_INSERT_HEAD(&mles, mle, mle_list);
+ 
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gn+\n");
++		}
++#endif
+ 		mll = kalloc_type(struct mac_label_listener, Z_WAITOK);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark(mll ? "Gn1\n" : "Gn0\n");
++		}
++#endif
+ 		SLIST_INSERT_HEAD(&mlls, mll, mll_list);
+ 	}
+ 
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gg+\n");
++		}
++#endif
+ 		mac_policy_grab_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gg-\n");
++		}
++#endif
+ 	}
+ 	for (uint32_t idx = 0; idx < mpc->mpc_labelname_count; idx++) {
+ 		if (*(name = mpc->mpc_labelnames[idx]) == '?') {
+@@ -498,7 +534,17 @@
+ 		SLIST_INSERT_HEAD(&mle->mle_listeners, mll, mll_list);
+ 	}
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gx+\n");
++		}
++#endif
+ 		mac_policy_release_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gx-\n");
++		}
++#endif
+ 	}
+ 
+ 	SLIST_FOREACH_SAFE(mle, &mles, mle_list, mle_tmp) {
+@@ -622,6 +668,9 @@
+ 		panic("policy's name is not set");
+ 	}
+ 
++#if DEVELOPMENT
++	const bool vg = strcmp(mpc->mpc_name, "vnguard") == 0;
++#endif
+ 	if (mpc->mpc_fullname == NULL) {
+ 		panic("policy's full name is not set");
+ 	}
+@@ -642,7 +691,17 @@
+ 			    mpc->mpc_name);
+ 			return EPERM;
+ 		}
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gi+\n");
++		}
++#endif
+ 		mac_policy_grab_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gi-\n");
++		}
++#endif
+ 	}
+ 
+ 	if (mac_policy_list.numloaded >= mac_policy_list.max) {
+@@ -744,32 +803,106 @@
+ 	mac_policy_list.numloaded++;
+ 
+ 	/* Per-policy initialization. */
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Y1+\n");
++		realme_neo7_vg_scope(true);
++	}
++#endif
+ 	printf("calling mpo_policy_init for %s\n", mpc->mpc_name);
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_vg_scope(false);
++		realme_neo7_ramoops_mark("Y1-\n");
++	}
++#endif
+ 	if (mpc->mpc_ops->mpo_policy_init != NULL) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gc1\n");
++		}
++#endif
+ 		(*(mpc->mpc_ops->mpo_policy_init))(mpc);
+ 	}
+ 
+ 	if (mac_late && mpc->mpc_ops->mpo_policy_initbsd != NULL) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gc2\n");
++		}
++#endif
+ 		printf("calling mpo_policy_initbsd for %s\n", mpc->mpc_name);
+ 		(*(mpc->mpc_ops->mpo_policy_initbsd))(mpc);
+ 	}
+ 
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gf+\n");
++	}
++#endif
+ 	mac_policy_updateflags();
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gf-\n");
++	}
++#endif
+ 
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gu+\n");
++		}
++#endif
+ 		mac_policy_release_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gu-\n");
++		}
++#endif
+ 	}
+ 
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gb+\n");
++	}
++#endif
+ 	mac_policy_addto_labellist(*handlep, static_entry);
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gb-\n");
++	}
++#endif
+ 
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Y2+\n");
++		realme_neo7_vg_scope(true);
++	}
++#endif
+ 	printf("Security policy loaded: %s (%s)\n", mpc->mpc_fullname,
+ 	    mpc->mpc_name);
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_vg_scope(false);
++		realme_neo7_ramoops_mark("Y2-\n");
++	}
++#endif
+ 
+ 	return 0;
+ 
+ out:
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("G!+\n");
++		}
++#endif
+ 		mac_policy_release_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("G!-\n");
++		}
++#endif
+ 	}
+ 
+ 	return error;
+diff --git a/bsd/kern/kern_guarded.c b/bsd/kern/kern_guarded.c
+--- a/bsd/kern/kern_guarded.c
++++ b/bsd/kern/kern_guarded.c
+@@ -56,6 +56,9 @@
+ #include <security/mac_framework.h>
+ #include <security/mac_policy.h>
+ #include <pexpert/pexpert.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <sys/sysctl.h>
+ #include <sys/reason.h>
+ #endif
+@@ -1589,7 +1592,17 @@
+ 	    kVNG_POLICY_EXC_CORPSE | kVNG_POLICY_UPRINTMSG;
+ 	PE_parse_boot_argn("vnguard", &vng_policy_flags, sizeof(vng_policy_flags));
+ 	if (vng_policy_flags) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("Gr+\n");
++		int error = mac_policy_register(&vng_policy_conf, &vng_policy_handle, NULL);
++		realme_neo7_result('G', error);
++#else
+ 		mac_policy_register(&vng_policy_conf, &vng_policy_handle, NULL);
++#endif
++#if DEVELOPMENT
++	} else {
++		realme_neo7_ramoops_mark("Gr0\n");
++#endif
+ 	}
+ }
+ 
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -876,7 +876,13 @@
+ #endif
+ #if CONFIG_VNGUARD
+ 	kernel_bootstrap_log("vnguard_policy_init");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Gv+\n");
++#endif
+ 	vnguard_policy_init();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Gv-\n");
++#endif
+ #endif
+ #endif
+ 
+@@ -905,6 +911,9 @@
+ 	csm_initialize_provisioning_profiles();
+ #endif
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jb-\n");
++#endif
+ 	kernel_bootstrap_log("trust_cache_init");
+ 
+ 	/* Initialize the runtime for the trust cache interface */
+@@ -913,7 +922,13 @@
+ 	/* Load the static and engineering trust caches */
+ 	load_static_trust_cache();
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Ju+\n");
++#endif
+ 	kernel_startup_initialize_upto(STARTUP_SUB_LOCKDOWN);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Ju-\n");
++#endif
+ 
+ 	/*
+ 	 * Get rid of segments used to bootstrap kext loading. This removes
+@@ -922,7 +937,13 @@
+ 	 * the static KVA mappings used for the jettisoned bootstrap segments.
+ 	 */
+ 	kernel_bootstrap_log("OSKextRemoveKextBootstrap");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jk+\n");
++#endif
+ 	OSKextRemoveKextBootstrap();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jk-\n");
++#endif
+ 
+ #if SOCKETS
+ 	/*
+@@ -933,6 +954,9 @@
+ 
+ 	/* No changes to kernel text and rodata beyond this point. */
+ 	kernel_bootstrap_log("machine_lockdown");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("JL+\n");
++#endif
+ 	machine_lockdown();
+ #if DEVELOPMENT || DEBUG
+ 	realme_neo7_ramoops_mark("L-\n");
+@@ -953,6 +977,9 @@
+ 		}
+ 	}
+ #endif
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Ja-\n");
++#endif
+ 
+ #ifdef CONFIG_XNUPOST
+ 	kern_return_t result = kernel_list_tests();
+@@ -965,7 +992,13 @@
+ 
+ #ifdef  IOKIT
+ 	kernel_bootstrap_log("PE_lockdown_iokit");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Je+\n");
++#endif
+ 	PE_lockdown_iokit();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Je-\n");
++#endif
+ #endif
+ 	/*
+ 	 * max_cpus must be nailed down by the time PE_lockdown_iokit() finishes,
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -16,6 +16,9 @@
+ #include <pexpert/pe_images.h>
+ #include <kern/sched_prim.h>
+ #include <kern/socd_client.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <machine/atomic.h>
+ #include <machine/machine_routines.h>
+ #include <arm/caches_internal.h>
+@@ -432,8 +435,17 @@
+ 	 * against a kernel which has not yet enabled the full set of available
+ 	 * hardware protections.
+ 	 */
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jz+\n");
++#endif
+ 	zalloc_iokit_lockdown();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jm+\n");
++#endif
+ 	StartIOKitMatching();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jm-\n");
++#endif
+ }
+ 
+ void
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -47,6 +47,9 @@
+ #include <IOKit/IOInterruptAccountingPrivate.h>
+ #include <IOKit/assert.h>
+ #include <sys/conf.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ 
+ #include "IOKitKernelInternal.h"
+ 
+@@ -179,7 +182,13 @@
+ {
+ 	SOCD_TRACE_XNU(START_IOKIT, SOCD_TRACE_MODE_NONE);
+ 	assert(gRootNub != NULL);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jr+\n");
++#endif
+ 	bool ok = gRootNub->startIOServiceMatching();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(ok ? "Jr1\n" : "Jr0\n");
++#endif
+ 	if (__improbable(!ok)) {
+ 		panic("Failed to start IOService matching");
+ 	}
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -63,6 +63,9 @@
+ #include <uuid/uuid.h>
+ #include <sys/sysctl.h>
+ }
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ 
+ #define kShutdownTimeout    30 //in secs
+ 
+@@ -128,6 +131,9 @@
+ bool
+ IOPlatformExpert::start( IOService * provider )
+ {
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jp+\n");
++#endif
+ 	IORangeAllocator *  physicalRanges;
+ 	OSData *            busFrequency;
+ 	uint32_t            debugFlags;
+@@ -154,7 +160,13 @@
+ 
+ 	// Register the presence or lack thereof a system
+ 	// PCI address mapper with the IOMapper class
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jd+\n");
++#endif
+ 	IOMapper::setMapperRequired(NULL != getProperty(kIOPlatformMapperPresentKey));
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jd-\n");
++#endif
+ 
+ 	gIOInterruptControllers = OSDictionary::withCapacity(1);
+ 	gIOInterruptControllersLock = IOLockAlloc();
+@@ -172,7 +184,13 @@
+ 	setProperty("Platform Memory Ranges", physicalRanges);
+ 	OSSafeReleaseNULL(physicalRanges);
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Js+\n");
++#endif
+ 	setPlatform( this );
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Js-\n");
++#endif
+ 	gIOPlatform = this;
+ 
+ 	PMInstantiatePowerDomains();
+diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -1571,7 +1571,14 @@
+ IOPlatformExpert *
+ IOService::getPlatform( void )
+ {
++#if DEVELOPMENT
++	/* Report exactly the value this invocation returns, never a second sample. */
++	IOPlatformExpert * const observed = gIOPlatform;
++	realme_neo7_bootlog_platform(observed != nullptr);
++	return observed;
++#else
+ 	return gIOPlatform;
++#endif
+ }
+ 
+ class IOPMrootDomain *
+@@ -1598,6 +1605,9 @@
+ IOService::setPlatform( IOPlatformExpert * platform)
+ {
+ 	gIOPlatform = platform;
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(platform ? "Js1\n" : "Js0\n");
++#endif
+ 	gIOResources->attachToParent( gIOServiceRoot, gIOServicePlane );
+ 
+ 	gIOUserResources->attachToParent( gIOServiceRoot, gIOServicePlane );
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -162,6 +162,9 @@
+ #include <kern/debug.h>
+ #include <kern/sched_prim.h>
+ #include <kern/misc_protos.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <stdarg.h>
+ #include <string.h>
+ #include <mach_assert.h>
+@@ -882,15 +885,33 @@
+ 		va_list ap;
+ 		va_copy(ap, ap_in);
+ 
++#if DEVELOPMENT
++		const int vg = realme_neo7_vg_format(fmt);
++		NEO7_VG_EVENT(vg, "s");
++#endif
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
+ #pragma clang diagnostic ignored "-Wformat"
+ 		os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, ap_in, caller);
+ #pragma clang diagnostic pop
+ 
++#if DEVELOPMENT
++		NEO7_VG_EVENT(vg, "o");
++#endif
+ 		console_printbuf_state_init(&info_data, TRUE, TRUE);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_vg_buffer(vg, info_data.str);
++		}
++#endif
+ 		__doprnt(fmt, ap, console_printbuf_putc, &info_data, 16, TRUE);
+ 		console_printbuf_clear(&info_data);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_vg_buffer(vg, NULL);
++			NEO7_VG_EVENT(vg, "t");
++		}
++#endif
+ 
+ 		va_end(ap);
+ 	}
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -44,6 +44,9 @@
+ #include <vm/vm_map.h>
+ #include <console/video_console.h>
+ #include <console/serial_protos.h>
++#if DEVELOPMENT
++#include <string.h>
++#endif
+ #if DEVELOPMENT
+ #include <console/realme_neo7_display.h>
+ #include <kern/debug.h>
+@@ -198,6 +201,84 @@
+ 	return (int)(byte - first - 1);
+ }
+ #endif
++#if DEVELOPMENT
++/* One registration, two independent one-shot LF tickets. Keep the NV slots
++ * untouched. No owner or buffer address is ever printed. */
++static thread_t neo7_vg_caller, neo7_vg_sink;
++static struct neo7_nv_line neo7_vg_first, neo7_vg_second;
++static const char *neo7_vg_lf1, *neo7_vg_lf2;
++static int neo7_vg_kind;
++
++static inline bool
++neo7_vg_owned(thread_t owner)
++{
++	return owner != THREAD_NULL && owner == current_thread() &&
++	       !ml_at_interrupt_context() && !panic_active();
++}
++
++void
++realme_neo7_vg_scope(bool active)
++{
++	__atomic_store_n(&neo7_vg_caller, active ? current_thread() : THREAD_NULL, __ATOMIC_RELEASE);
++}
++
++int
++realme_neo7_vg_format(const char *fmt)
++{
++	if (!neo7_vg_owned(__atomic_load_n(&neo7_vg_caller, __ATOMIC_ACQUIRE))) {
++		return 0;
++	}
++	if (!strcmp(fmt, "calling mpo_policy_init for %s\n")) {
++		return 1;
++	}
++	return !strcmp(fmt, "Security policy loaded: %s (%s)\n") ? 2 : 0;
++}
++
++static inline struct neo7_nv_line *
++neo7_vg_line(int kind)
++{
++	return kind == 1 ? &neo7_vg_first : &neo7_vg_second;
++}
++
++void
++realme_neo7_vg_buffer(int kind, const char *buffer)
++{
++	__atomic_store_n(&neo7_vg_line(kind)->printbuf, buffer, __ATOMIC_RELEASE);
++}
++
++static int
++neo7_vg_match(const char *str, int size)
++{
++	static const char one[] = "calling mpo_policy_init for vnguard\n";
++	static const char two[] = "Security policy loaded: Guarded vnode policy (vnguard)\n";
++	if (size == (int)sizeof(one) - 1 &&
++	    str == __atomic_load_n(&neo7_vg_first.printbuf, __ATOMIC_ACQUIRE) &&
++	    !memcmp(str, one, sizeof(one) - 1)) {
++		return 1;
++	}
++	if (size == (int)sizeof(two) - 1 &&
++	    str == __atomic_load_n(&neo7_vg_second.printbuf, __ATOMIC_ACQUIRE) &&
++	    !memcmp(str, two, sizeof(two) - 1)) {
++		return 2;
++	}
++	return 0;
++}
++
++static inline void
++neo7_vg_target(int kind, const char *lf)
++{
++	__atomic_store_n(kind == 1 ? &neo7_vg_lf1 : &neo7_vg_lf2, lf, __ATOMIC_RELEASE);
++}
++
++int
++realme_neo7_vg_dispatch(void)
++{
++	if (!neo7_vg_owned(__atomic_load_n(&neo7_vg_sink, __ATOMIC_ACQUIRE))) {
++		return 0;
++	}
++	return __atomic_load_n(&neo7_vg_kind, __ATOMIC_RELAXED);
++}
++#endif
+ #if DEVELOPMENT
+ static bool neo7_quiet_vc;
+ 
+@@ -326,6 +407,11 @@
+ 			realme_neo7_ramoops_mark("NLF\n");
+ 		}
+ #endif
++#if DEVELOPMENT
++		if (c == '\n') {
++			NEO7_VG_EVENT(realme_neo7_vg_dispatch(), "f");
++		}
++#endif
+ 	}
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
+ 	bool in_debugger = (kernel_debugger_entry_count > 0);
+@@ -366,6 +452,9 @@
+ 			realme_neo7_ramoops_mark("NCR\n");
+ 		}
+ #endif
++#if DEVELOPMENT
++		NEO7_VG_EVENT(realme_neo7_vg_dispatch(), "c");
++#endif
+ 	}
+ 
+ 	cons_ops[idx].putc(c, poll);
+@@ -401,7 +490,29 @@
+ 			__atomic_store_n(&neo7_nv_thread, current_thread(), __ATOMIC_RELAXED);
+ 		}
+ #endif
++#if DEVELOPMENT
++		int vg = 0;
++		if (*c == '\n') {
++			if (c == __atomic_load_n(&neo7_vg_lf1, __ATOMIC_ACQUIRE)) {
++				vg = 1;
++			} else if (c == __atomic_load_n(&neo7_vg_lf2, __ATOMIC_ACQUIRE)) {
++				vg = 2;
++			}
++			if (vg && !ml_at_interrupt_context() && !panic_active()) {
++				__atomic_store_n(&neo7_vg_kind, vg, __ATOMIC_RELAXED);
++				__atomic_store_n(&neo7_vg_sink, current_thread(), __ATOMIC_RELEASE);
++			} else {
++				vg = 0;
++			}
++		}
++#endif
+ 		_cnputc(*c, poll);
++#if DEVELOPMENT
++		if (vg) {
++			__atomic_store_n(&neo7_vg_sink, THREAD_NULL, __ATOMIC_RELEASE);
++			NEO7_VG_EVENT(vg, "l");
++		}
++#endif
+ #if DEVELOPMENT
+ 		if (nvLF) {
+ 			__atomic_store_n(&neo7_nv_thread, THREAD_NULL, __ATOMIC_RELAXED);
+@@ -549,6 +660,9 @@
+ #if DEVELOPMENT
+ 		int nvSizeLF = -1, nvEphLF = -1;
+ #endif
++#if DEVELOPMENT
++		int vgKind = 0, vgOffset = -1;
++#endif
+ 		/* Try small chunk at a time, so we allow writes from other cpus into the buffer. */
+ 		nchars_out = MIN(console_ring.used, (int)sizeof(flush_buf));
+ 
+@@ -570,6 +684,15 @@
+ 			nvSizeLF = neo7_nv_take(&neo7_nv_size, read_index, nchars_out);
+ 			nvEphLF = neo7_nv_take(&neo7_nv_eph, read_index, nchars_out);
+ #endif
++#if DEVELOPMENT
++			/* Take both tickets before the drained bytes can be reused. */
++			const int firstLF = neo7_nv_take(&neo7_vg_first, read_index, nchars_out);
++			const int secondLF = neo7_nv_take(&neo7_vg_second, read_index, nchars_out);
++			if (!in_debugger && !console_suspended && ((firstLF >= 0) != (secondLF >= 0))) {
++				vgOffset = firstLF >= 0 ? firstLF : secondLF;
++				vgKind = firstLF >= 0 ? 1 : 2;
++			}
++#endif
+ 			console_ring.read_ptr = console_ring.buffer + ((read_index + nchars_out) % console_ring.len);
+ 			console_ring.used -= nchars_out;
+ 		}
+@@ -591,7 +714,17 @@
+ 				__atomic_store_n(&neo7_nv_lf, &flush_buf[nvOffset], __ATOMIC_RELAXED);
+ 			}
+ #endif
++#if DEVELOPMENT
++			if (vgKind) {
++				neo7_vg_target(vgKind, &flush_buf[vgOffset]);
++			}
++#endif
+ 			_cnputs(flush_buf, nchars_out, console_suspended);
++#if DEVELOPMENT
++			if (vgKind) {
++				neo7_vg_target(vgKind, NULL);
++			}
++#endif
+ #if DEVELOPMENT
+ 			if (nvOffset >= 0) {
+ 				__atomic_store_n(&neo7_nv_lf, NULL, __ATOMIC_RELAXED);
+@@ -601,6 +734,11 @@
+ 
+ 		if (__probable(!in_debugger)) {
+ 			lck_mtx_unlock(&console_ring.flush_lock);
++#if DEVELOPMENT
++			if (vgKind && vgOffset == nchars_out - 1 && flush_buf[vgOffset] == '\n') {
++				NEO7_VG_EVENT(vgKind, "d");
++			}
++#endif
+ #if DEVELOPMENT
+ 			/* Do not splice a marker into the next line of a coalesced drain. */
+ 			if (nchars_out > 0 && (nvSizeLF == nchars_out - 1 || nvEphLF == nchars_out - 1) &&
+@@ -689,6 +827,10 @@
+ 		}
+ 	}
+ #endif
++#if DEVELOPMENT
++	const int vg = neo7_vg_match(str, size);
++	NEO7_VG_EVENT(vg, "w");
++#endif
+ 
+ 	char *write_ptr = NULL;
+ 	int chunk_size = CPU_CONS_BUF_SIZE;
+@@ -712,7 +854,19 @@
+ 			__atomic_store_n(&neo7_nv_lf, &str[size - 1], __ATOMIC_RELAXED);
+ 		}
+ #endif
++#if DEVELOPMENT
++		if (vg) {
++			NEO7_VG_EVENT(vg, "x");
++			neo7_vg_target(vg, &str[size - 1]);
++		}
++#endif
+ 		_cnputs(str, size, true);
++#if DEVELOPMENT
++		if (vg) {
++			neo7_vg_target(vg, NULL);
++			NEO7_VG_EVENT(vg, "X");
++		}
++#endif
+ #if DEVELOPMENT
+ 		if (nvLine != NULL) {
+ 			__atomic_store_n(&neo7_nv_lf, NULL, __ATOMIC_RELAXED);
+@@ -759,6 +913,12 @@
+ 			__atomic_store_n(&nvLine->ring_byte, end ? end : console_ring.len, __ATOMIC_RELEASE);
+ 		}
+ #endif
++#if DEVELOPMENT
++		if (vg && size == chunk_size) {
++			int end = (int)(write_ptr - console_ring.buffer);
++			__atomic_store_n(&neo7_vg_line(vg)->ring_byte, end ? end : console_ring.len, __ATOMIC_RELEASE);
++		}
++#endif
+ 		console_ring_unreserve_space();
+ 		str = &str[i];
+ 		size -= chunk_size;
+@@ -769,6 +929,9 @@
+ 		realme_neo7_ramoops_mark("NQ-\n");
+ 	}
+ #endif
++#if DEVELOPMENT
++	NEO7_VG_EVENT(vg, "q");
++#endif
+ 	/* Do good faith flush if preemption is not disabled */
+ 	if (get_preemption_level() == 0) {
+ #if DEVELOPMENT
+@@ -776,7 +939,13 @@
+ 			realme_neo7_ramoops_mark("ND+\n");
+ 		}
+ #endif
++#if DEVELOPMENT
++		NEO7_VG_EVENT(vg, ">");
++#endif
+ 		console_ring_try_empty(true);
++#if DEVELOPMENT
++		NEO7_VG_EVENT(vg, "<");
++#endif
+ #if DEVELOPMENT
+ 		if (nvLine != NULL) {
+ 			realme_neo7_ramoops_mark("ND-\n");
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1326,6 +1326,10 @@
+ 			realme_neo7_ramoops_mark("NVL\n");
+ 		}
+ #endif
++#if DEVELOPMENT
++		const int vg = c == '\n' ? realme_neo7_vg_dispatch() : 0;
++		NEO7_VG_EVENT(vg, "v");
++#endif
+ 		REALME_NEO7_IMAGE4_STEP("VL?");
+ 		VCPUTC_LOCK_LOCK();
+ 		REALME_NEO7_IMAGE4_STEP("VL+");
+@@ -1354,7 +1358,13 @@
+ 		 */
+ 		if (c == '\n') {
+ 			REALME_NEO7_IMAGE4_STEP("VD+");
++#if DEVELOPMENT
++			NEO7_VG_EVENT(vg, "p");
++#endif
+ 			(void)realme_neo7_display_present();
++#if DEVELOPMENT
++			NEO7_VG_EVENT(vg, "P");
++#endif
+ #if DEVELOPMENT
+ 			if (nvLF) {
+ 				realme_neo7_ramoops_mark("NP-\n");
+diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
+--- a/osfmk/kern/realme_neo7_ramoops.h
++++ b/osfmk/kern/realme_neo7_ramoops.h
+@@ -20,6 +20,35 @@
+ void realme_neo7_nv_printbuf(const char *buffer, bool sizes);
+ bool realme_neo7_nv_dispatching(void);
+ #endif
++#if DEVELOPMENT
++void realme_neo7_vg_scope(bool active);
++int realme_neo7_vg_format(const char *fmt);
++void realme_neo7_vg_buffer(int kind, const char *buffer);
++int realme_neo7_vg_dispatch(void);
++void realme_neo7_bootlog_platform(bool ready);
++
++static inline void
++neo7_vg_event(int kind, const char *one, const char *two)
++{
++	if (kind) {
++		realme_neo7_ramoops_mark(kind == 1 ? one : two);
++	}
++}
++#define NEO7_VG_EVENT(kind, step) neo7_vg_event((kind), "Y1" step "\n", "Y2" step "\n")
++
++/* Preserve all 32 return bits, with no formatting through the console. */
++static inline void
++realme_neo7_result(char source, int result)
++{
++	char text[] = "GR:00000000\n";
++	unsigned int value = (unsigned int)result;
++	text[0] = source;
++	for (int i = 10; i >= 3; --i, value >>= 4) {
++		text[i] = "0123456789abcdef"[value & 15];
++	}
++	realme_neo7_ramoops_mark(text);
++}
++#endif
+ void realme_neo7_trace_image4_random(bool enable);
+ bool realme_neo7_is_image4_start_thread(void);
+ 
+diff --git a/osfmk/kern/realme_neo7_bootlog.c b/osfmk/kern/realme_neo7_bootlog.c
+--- a/osfmk/kern/realme_neo7_bootlog.c
++++ b/osfmk/kern/realme_neo7_bootlog.c
+@@ -22,6 +22,9 @@
+ #include <kern/misc_protos.h>
+ #include <IOKit/IOLib.h>
+ #include <pexpert/pexpert.h>
++#if DEVELOPMENT
++#include <machine/machine_routines.h>
++#endif
+ 
+ extern int vsnprintf(char *, size_t, const char *, va_list);
+ 
+@@ -82,6 +85,51 @@
+ static volatile int bootlog_panicked;
+ static volatile int bootlog_done;
+ 
++#if DEVELOPMENT
++/* Only the single writer accesses these flags. The pointer is also tested
++ * by other callers of IOService::getPlatform(), never dereferenced. */
++static thread_t neo7_open_owner;
++static bool neo7_saw_wait, neo7_saw_platform;
++static bool neo7_first_round = true;
++
++void
++realme_neo7_bootlog_platform(bool ready)
++{
++	thread_t owner = __atomic_load_n(&neo7_open_owner, __ATOMIC_ACQUIRE);
++	if (owner == THREAD_NULL || owner != current_thread() || ml_at_interrupt_context()) {
++		return;
++	}
++	/* Consume only the first getPlatform in this open attempt. */
++	__atomic_store_n(&neo7_open_owner, THREAD_NULL, __ATOMIC_RELEASE);
++	if (ready) {
++		neo7_saw_platform = true;
++		realme_neo7_ramoops_mark("WP1\n");
++	} else if (!neo7_saw_wait) {
++		neo7_saw_wait = true;
++		realme_neo7_ramoops_mark("WP0\n");
++	}
++}
++
++static void
++neo7_open_reason(const char *why)
++{
++	if (!strcmp(why, "transport stopped")) {
++		realme_neo7_ramoops_mark("WOt\n");
++	} else if (!strcmp(why, "transport failed")) {
++		realme_neo7_ramoops_mark("WOf\n");
++	} else if (!strcmp(why, "already open")) {
++		realme_neo7_ramoops_mark("WOa\n");
++	} else if (!strcmp(why, "no verified unixnu Log region")) {
++		realme_neo7_ramoops_mark("WOv\n");
++	} else if (!strcmp(why, "device not ready")) {
++		realme_neo7_ramoops_mark("WOd\n");
++	} else if (!strcmp(why, "lu write protected")) {
++		realme_neo7_ramoops_mark("WOp\n");
++	} else {
++		realme_neo7_ramoops_mark("WO?\n");
++	}
++}
++#endif
+ static uint64_t
+ bootlog_now_ns(void)
+ {
+@@ -199,6 +247,11 @@
+ 	uint64_t first, end;
+ 	int ok = 1;
+ 	if (msg_stream.written == msg_stream.head) {
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wi=\n");
++		}
++#endif
+ 		return 1;
+ 	}
+ 	first = msg_stream.written / kBlock;
+@@ -212,8 +265,18 @@
+ 		if (n > kMsgBlocks - at) {
+ 			n = kMsgBlocks - at;
+ 		}
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wi+\n");
++		}
++#endif
+ 		ok = native_ufs_log_write(kMsgFirst + at, n,
+ 		    bootlog_msg_ring + (uint64_t)at * kBlock);
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(ok ? "Wi1\n" : "Wi0\n");
++		}
++#endif
+ 		first += n;
+ 	}
+ 	if (ok) {
+@@ -232,20 +295,64 @@
+ 
+ 	(void)arg;
+ 	(void)result;
++#if DEVELOPMENT
++	bool firstSleep = true, afterPlatform = false;
++	realme_neo7_ramoops_mark("Ww+\n");
++#endif
+ 	thread_set_thread_name(current_thread(), "realme_bootlog");
+ 	bootlog_state = 1;
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("WO+\n");
++	__atomic_store_n(&neo7_open_owner, current_thread(), __ATOMIC_RELEASE);
++#endif
+ 	while (!native_ufs_log_open(&first, &blocks, &why)) {
++#if DEVELOPMENT
++		__atomic_store_n(&neo7_open_owner, THREAD_NULL, __ATOMIC_RELEASE);
++#endif
+ 		if (bootlog_panicked || strcmp(why, "no root layout") != 0) {
+ 			if (!bootlog_panicked) {
+ 				bootlog_state = 3;
++#if DEVELOPMENT
++				neo7_open_reason(why);
++			} else {
++				realme_neo7_ramoops_mark("W!o\n");
++#endif
+ 			}
+ 			return;
+ 		}
++#if DEVELOPMENT
++		/* This retry also covers an unavailable transport AFTER platform. */
++		if (neo7_saw_platform && !afterPlatform) {
++			afterPlatform = true;
++			realme_neo7_ramoops_mark("WOn\n");
++		} else if (firstSleep) {
++			realme_neo7_ramoops_mark("WO0\n");
++		}
++#endif
+ 		IOSleep(10); /* Only until the platform and boot transport are available. */
++#if DEVELOPMENT
++		if (firstSleep) {
++			firstSleep = false;
++			realme_neo7_ramoops_mark("Ww-\n");
++		}
++		if (!neo7_saw_platform) {
++			__atomic_store_n(&neo7_open_owner, current_thread(), __ATOMIC_RELEASE);
++		}
++#endif
+ 	}
++#if DEVELOPMENT
++	__atomic_store_n(&neo7_open_owner, THREAD_NULL, __ATOMIC_RELEASE);
++	realme_neo7_ramoops_mark("WO1\n");
++#endif
+ 	if (blocks < kSlotFirst + kSlotBlocks || bootlog_panicked) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark(blocks < kSlotFirst + kSlotBlocks ? "WG0\n" : "W!g\n");
++#endif
+ 		return;
+ 	}
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("WG1\n");
++#endif
+ 	memset(&bootlog_h, 0, sizeof(bootlog_h));
+ 	memcpy(bootlog_h.magic, "SHLOG001", 8);
+ 	bootlog_h.version = 5;
+@@ -271,11 +378,26 @@
+ 		uint32_t now;
+ 
+ 		if (bootlog_panicked) {
++#if DEVELOPMENT
++			if (neo7_first_round) {
++				realme_neo7_ramoops_mark("W!r\n");
++			}
++#endif
+ 			return;
+ 		}
+ 		now = (uint32_t)((bootlog_now_ns() - start_ns) / 1000000000ULL);
+ 
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wc+\n");
++		}
++#endif
+ 		msg_stream_round(&bootlog_h.msg_resyncs);
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wc-\n");
++		}
++#endif
+ 
+ 		memset(bootlog_slot_buf, 0, sizeof(bootlog_slot_buf));
+ 		text_len = bootlog_copy_console(bootlog_slot_buf,
+@@ -285,14 +407,41 @@
+ 			slot_used = kSlotBlocks;
+ 		}
+ 		slot_index = bootlog_h.slots_written % bootlog_h.slot_count;
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wb+\n");
++		}
++#endif
+ 		ok &= native_ufs_log_write(
+ 		    kSlotFirst + (uint64_t)slot_index * kSlotBlocks,
+ 		    slot_used, bootlog_slot_buf);
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(ok ? "Wb1\n" : "Wb0\n");
++		}
++#endif
+ 
+ 		if (bootlog_panicked) {
++#if DEVELOPMENT
++			if (neo7_first_round) {
++				realme_neo7_ramoops_mark("W!s\n");
++			}
++#endif
+ 			return;
+ 		}
++#if DEVELOPMENT
++		/* Use each raw return, not a previous failure folded into ok. */
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("WM+\n");
++		}
++		int step = msg_stream_write();
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(step ? "WM1\n" : "WM0\n");
++		}
++		ok &= step;
++#else
+ 		ok &= msg_stream_write();
++#endif
+ 		cap = (uint64_t)kMsgBlocks * kBlock;
+ 		head = msg_stream.written;
+ 		bootlog_h.msg_mode = 1;
+@@ -311,8 +460,26 @@
+ 
+ 		memset(bootlog_hdr_block, 0, sizeof(bootlog_hdr_block));
+ 		memcpy(bootlog_hdr_block, &bootlog_h, sizeof(bootlog_h));
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("WH+\n");
++		}
++		step = native_ufs_log_write(0, 1, bootlog_hdr_block);
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(step ? "WH1\n" : "WH0\n");
++			realme_neo7_ramoops_mark("WY+\n");
++		}
++		ok &= step;
++		step = native_ufs_log_sync();
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(step ? "WY1\n" : "WY0\n");
++			neo7_first_round = false;
++		}
++		ok &= step;
++#else
+ 		ok &= native_ufs_log_write(0, 1, bootlog_hdr_block);
+ 		ok &= native_ufs_log_sync();
++#endif
+ #if DEVELOPMENT || DEBUG
+ 		if (bootlog_rounds == 1) {
+ 			realme_neo7_ramoops_mark(ok ? "U1 flush-ok\n" : "U1 flush-fail\n");
+@@ -338,15 +505,28 @@
+ {
+ 	thread_t thread = NULL;
+ 	if (bootlog_started) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("WTd\n");
++#endif
+ 		return;
+ 	}
+ 	bootlog_started = 1;
+ 	if (!&native_ufs_log_open || !&native_ufs_log_write ||
+ 	    !&native_ufs_log_sync) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("WT?\n");
++#endif
+ 		return;
+ 	}
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("WT+\n");
++	kern_return_t kr = kernel_thread_start_priority(bootlog_writer, NULL, BASEPRI_KERNEL, &thread);
++	realme_neo7_result('W', kr);
++	if (kr == KERN_SUCCESS) {
++#else
+ 	if (kernel_thread_start_priority(bootlog_writer, NULL, BASEPRI_KERNEL,
+ 	    &thread) == KERN_SUCCESS) {
++#endif
+ 		thread_deallocate(thread);
+ 	}
+ }
