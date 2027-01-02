@@ -1,0 +1,643 @@
+diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
+--- a/osfmk/kern/realme_neo7_ramoops.h
++++ b/osfmk/kern/realme_neo7_ramoops.h
+@@ -74,6 +74,14 @@
+     unsigned long long pc, unsigned long long lr, bool valid, unsigned long long far);
+ void realme_neo7_tp_event(char kind, unsigned long long value, unsigned int detail);
+ #endif
++#if DEVELOPMENT
++/* VG line 1 or 2 only. Do not reopen the independent TP window. */
++bool realme_neo7_yr_open(int kind);
++bool realme_neo7_yr_close(int kind);
++void realme_neo7_yr_value(int kind, char field, int value);
++void realme_neo7_yr_trial(int kind, char attempt, char point, int status,
++    unsigned int refusal, bool sampled, unsigned int irq);
++#endif
+ void realme_neo7_trace_image4_random(bool enable);
+ bool realme_neo7_is_image4_start_thread(void);
+ 
+diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
+--- a/osfmk/kern/realme_neo7_ramoops.c
++++ b/osfmk/kern/realme_neo7_ramoops.c
+@@ -174,6 +174,35 @@
+ 	}
+ }
+ 
++#if DEVELOPMENT
++void
++realme_neo7_yr_value(int kind, char field, int value)
++{
++	char line[] = "Y00:00000000\n";
++	line[1] = (char)('0' + kind);
++	line[2] = field;
++	neo7_tp_hex(line + 4, (unsigned int)value, 8);
++	realme_neo7_ramoops_mark(line);
++}
++
++void
++realme_neo7_yr_trial(int kind, char attempt, char point, int status,
++    unsigned int refusal, bool sampled, unsigned int irq)
++{
++	char line[] = "r000:00000000:--------:--------\n";
++	line[1] = (char)('0' + kind);
++	line[2] = attempt;
++	line[3] = point;
++	neo7_tp_hex(line + 5, (unsigned int)status, 8);
++	if (status != -1) {
++		neo7_tp_hex(line + 14, refusal, 8);
++	}
++	if (sampled) {
++		neo7_tp_hex(line + 23, irq, 8);
++	}
++	realme_neo7_ramoops_mark(line);
++}
++#endif
+ void
+ realme_neo7_tp_irq(char attempt, char point, unsigned int irq)
+ {
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1374,7 +1374,16 @@
+ 			if (lmLF) {
+ 				realme_neo7_ramoops_mark("Tp+\n");
+ 			}
++#if DEVELOPMENT
++			const bool yrTicket = vg && realme_neo7_yr_open(vg);
++#endif
+ 			const int lmStatus = realme_neo7_display_present();
++#if DEVELOPMENT
++			if (vg) {
++				const bool sole = yrTicket && realme_neo7_yr_close(vg);
++				realme_neo7_yr_value(vg, sole ? 'R' : 'U', lmStatus);
++			}
++#endif
+ 			if (lmLF) {
+ 				realme_neo7_result('P', lmStatus);
+ 			}
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+--- a/osfmk/console/realme_neo7_display.c
++++ b/osfmk/console/realme_neo7_display.c
+@@ -126,6 +126,80 @@
+ static int neo7_wdt_failed;
+ 
+ #if DEVELOPMENT
++/* Only the exact VG LF at the VC call site offers a window. No thread,
++ * interrupt or clock resample. The first entrant is a candidate until
++ * the caller closes the ticket. Nested or competing calls make it U. */
++enum { YR_TAKEN = 4, YR_SHARED = 8 };
++static int neo7_yr_window;
++
++bool
++realme_neo7_yr_open(int kind)
++{
++	int empty = 0;
++	return __atomic_compare_exchange_n(&neo7_yr_window, &empty, kind,
++	           false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
++}
++
++bool
++realme_neo7_yr_close(int kind)
++{
++	return __atomic_exchange_n(&neo7_yr_window, 0, __ATOMIC_ACQ_REL) == (kind | YR_TAKEN);
++}
++
++static int
++neo7_yr_entry(void)
++{
++	int state = __atomic_load_n(&neo7_yr_window, __ATOMIC_ACQUIRE);
++	if (state == 0) {
++		return 0;
++	}
++	const int kind = state & 3;
++	if (!(state & YR_TAKEN) && __atomic_compare_exchange_n(&neo7_yr_window,
++	    &state, state | YR_TAKEN, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++		return kind;
++	}
++	/* On a lost claim, state has been updated by the failed CAS. Never
++	 * retry or mark a later window with a different line number. */
++	if (state == (kind | YR_TAKEN)) {
++		(void)__atomic_compare_exchange_n(&neo7_yr_window, &state, state | YR_SHARED,
++		    false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
++	}
++	return 0;
++}
++
++/* The existing present busy flag exclusively protects the following state.
++ * It is never inspected on a busy return or after release. */
++static int neo7_yr_kind;
++static char neo7_yr_attempt, neo7_yr_last;
++static bool neo7_yr_sampled;
++
++static void
++neo7_yr_step(char point)
++{
++	if (neo7_yr_kind) {
++		char line[] = { 'y', (char)('0' + neo7_yr_kind), neo7_yr_attempt, point, '\n', '\0' };
++		neo7_yr_last = point;
++		realme_neo7_ramoops_mark(line);
++	}
++}
++
++static void
++neo7_yr_start(char attempt)
++{
++	neo7_yr_attempt = attempt;
++	neo7_yr_sampled = false;
++	neo7_yr_step('a');
++}
++
++static void
++neo7_yr_finish(int status)
++{
++	realme_neo7_yr_trial(neo7_yr_kind, neo7_yr_attempt, neo7_yr_last, status,
++	    status == -1 ? 0 : neo7_scanout.refusal, neo7_yr_sampled,
++	    neo7_yr_sampled ? neo7_scanout.irq_after : 0);
++}
++#endif
++#if DEVELOPMENT
+ /* Access these only while the existing busy flag is held. Neither the
+  * skipped-line watchdog nor a nested busy return can borrow this state. */
+ static char neo7_tp_attempt;
+@@ -462,10 +536,16 @@
+ 		REALME_NEO7_IMAGE4_STEP("DV+");
+ #if DEVELOPMENT
+ 		neo7_tp_step('v');
++#if DEVELOPMENT
++		neo7_yr_step('v');
++#endif
+ #endif
+ 		status = neo7_validate_scanout(s);
+ #if DEVELOPMENT
+ 		neo7_tp_step('V');
++#if DEVELOPMENT
++		neo7_yr_step('V');
++#endif
+ #endif
+ 		REALME_NEO7_IMAGE4_STEP("DV-");
+ 		if (status) {
+@@ -475,12 +555,18 @@
+ 	volatile uint32_t *dsi = s->view.dsi;
+ #if DEVELOPMENT
+ 	neo7_tp_step('i');
++#if DEVELOPMENT
++	neo7_yr_step('i');
++#endif
+ #endif
+ 	if (neo7_wait_idle(dsi)) {
+ 		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+ 	}
+ #if DEVELOPMENT
+ 	neo7_tp_step('I');
++#if DEVELOPMENT
++	neo7_yr_step('I');
++#endif
+ #endif
+ 	uint32_t start = neo7_read32(dsi, 0);
+ 	uint32_t queue = neo7_read32(dsi, 0x60);
+@@ -500,6 +586,9 @@
+ 	REALME_NEO7_IMAGE4_STEP("DT+");
+ #if DEVELOPMENT
+ 	neo7_tp_step('t');
++#if DEVELOPMENT
++	neo7_yr_step('t');
++#endif
+ #endif
+ 	if (flags & NEO7_PRESENT_TRIGGER_MODE) {
+ 		neo7_write32(dsi, 0x6c, neo7_read32(dsi, 0x6c) | (1U << 16));
+@@ -536,11 +625,20 @@
+ 	neo7_barrier();
+ #if DEVELOPMENT
+ 	neo7_tp_step('T');
++#if DEVELOPMENT
++	neo7_yr_step('T');
++#endif
+ #endif
+ 	REALME_NEO7_IMAGE4_STEP("DT-");
+ 	int idle_status = neo7_wait_idle(dsi);
+ 	s->irq_after = neo7_read32(dsi, 0x0c);
+ #if DEVELOPMENT
++	if (neo7_yr_kind) {
++		neo7_yr_sampled = true;
++		neo7_yr_step('o');
++	}
++#endif
++#if DEVELOPMENT
+ 	if (neo7_tp_attempt) {
+ 		neo7_tp_irq = true;
+ 		realme_neo7_tp_irq(neo7_tp_attempt, 'o', s->irq_after);
+@@ -552,6 +650,9 @@
+ 	REALME_NEO7_IMAGE4_STEP("DF+");
+ #if DEVELOPMENT
+ 	neo7_tp_step('f');
++#if DEVELOPMENT
++	neo7_yr_step('f');
++#endif
+ #endif
+ 	for (uint32_t i = 0; i < 2000000U; ++i) {
+ 		s->irq_after = neo7_read32(dsi, 0x0c);
+@@ -560,6 +661,9 @@
+ 		}
+ 	}
+ #if DEVELOPMENT
++	neo7_yr_step('F');
++#endif
++#if DEVELOPMENT
+ 	if (neo7_tp_attempt) {
+ 		realme_neo7_tp_irq(neo7_tp_attempt, 'F', s->irq_after);
+ 	}
+@@ -581,11 +685,17 @@
+ 	if (flags & NEO7_PRESENT_STAGE2) {
+ #if DEVELOPMENT
+ 		neo7_tp_step('s');
++#if DEVELOPMENT
++		neo7_yr_step('s');
++#endif
+ #endif
+ 		neo7_write32(dsi, 0x0c, ~0x10U);
+ 		neo7_barrier();
+ #if DEVELOPMENT
+ 		neo7_tp_step('h');
++#if DEVELOPMENT
++		neo7_yr_step('h');
++#endif
+ #endif
+ 		if (neo7_wait_idle(dsi)) {
+ 			return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+@@ -594,6 +704,9 @@
+ 		neo7_barrier();
+ #if DEVELOPMENT
+ 		neo7_tp_step('S');
++#if DEVELOPMENT
++		neo7_yr_step('S');
++#endif
+ #endif
+ 	}
+ 	s->refusal = NEO7_DISPLAY_ACCEPTED;
+@@ -612,12 +725,18 @@
+ 	if (!neo7_wdt_mapping && !neo7_wdt_failed) {
+ #if DEVELOPMENT
+ 		neo7_tp_step('m');
++#if DEVELOPMENT
++		neo7_yr_step('m');
++#endif
+ #endif
+ 		vm_offset_t mapping = ml_io_map((vm_offset_t)NEO7_WDT_BASE, (vm_size_t)NEO7_WDT_SIZE);
+ 		if (!mapping) {
+ 			neo7_wdt_failed = 1;
+ #if DEVELOPMENT
+ 			neo7_tp_step('f');
++#if DEVELOPMENT
++			neo7_yr_step('f');
++#endif
+ #endif
+ 			return;
+ 		}
+@@ -633,6 +752,9 @@
+ 			neo7_tp_store = true;
+ 			neo7_tp_step('r');
+ 		}
++#endif
++#if DEVELOPMENT
++		neo7_yr_step('r');
+ #endif
+ 		*(volatile uint32_t *)((volatile char *)neo7_wdt_mapping + NEO7_WDT_RESTART) =
+ 		    (uint32_t)NEO7_WDT_KEY;
+@@ -683,10 +805,16 @@
+ {
+ #if DEVELOPMENT
+ 	neo7_tp_step('M');
++#if DEVELOPMENT
++	neo7_yr_step('M');
++#endif
+ #endif
+ 	if (neo7_mirror_state == 0) {
+ #if DEVELOPMENT
+ 		neo7_tp_step('p');
++#if DEVELOPMENT
++		neo7_yr_step('p');
++#endif
+ #endif
+ 		neo7_probe_mirror();
+ 	}
+@@ -695,6 +823,9 @@
+ 		if (neo7_tp_attempt) {
+ 			neo7_tp_step(neo7_mirror_state != 1 ? 'D' : !neo7_mirror_pixels ? 'P' : 'V');
+ 		}
++#endif
++#if DEVELOPMENT
++		neo7_yr_step('-');
+ #endif
+ 		return;
+ 	}
+@@ -703,16 +834,25 @@
+ 	uint32_t words = neo7_mirror_bytes / 8U;
+ #if DEVELOPMENT
+ 	neo7_tp_step('c');
++#if DEVELOPMENT
++	neo7_yr_step('c');
++#endif
+ #endif
+ 	for (uint32_t i = 0; i < words; ++i) {
+ 		dst[i] = src[i];
+ 	}
+ #if DEVELOPMENT
+ 	neo7_tp_step('z');
++#if DEVELOPMENT
++	neo7_yr_step('z');
++#endif
+ #endif
+ 	neo7_barrier();
+ #if DEVELOPMENT
+ 	neo7_tp_step('C');
++#if DEVELOPMENT
++	neo7_yr_step('C');
++#endif
+ #endif
+ }
+ 
+@@ -884,6 +1024,10 @@
+ realme_neo7_display_present(void)
+ {
+ #if DEVELOPMENT
++	const int yr = neo7_yr_entry();
++	NEO7_VG_EVENT(yr, "e");
++#endif
++#if DEVELOPMENT
+ 	const bool tpCall = realme_neo7_tp_entry();
+ #endif
+ #if DEVELOPMENT
+@@ -904,6 +1048,9 @@
+ #endif
+ 	if (neo7_init_state <= 0) {
+ #if DEVELOPMENT
++		NEO7_VG_EVENT(yr, "i");
++#endif
++#if DEVELOPMENT
+ 		if (tpCall) {
+ 			realme_neo7_tp_point('0', 'i');
+ 		}
+@@ -921,7 +1068,13 @@
+ 		realme_neo7_tp_point('0', 'b');
+ 	}
+ #endif
++#if DEVELOPMENT
++	NEO7_VG_EVENT(yr, "b");
++#endif
+ 	if (__atomic_exchange_n(&neo7_present_busy, 1, __ATOMIC_ACQUIRE)) {
++#if DEVELOPMENT
++		NEO7_VG_EVENT(yr, "k");
++#endif
+ #if DEVELOPMENT
+ 		if (tpCall) {
+ 			realme_neo7_tp_point('0', 'x');
+@@ -935,6 +1088,13 @@
+ #endif
+ 		return -1;
+ 	}
++#if DEVELOPMENT
++	if (yr) {
++		neo7_yr_kind = yr;
++		neo7_yr_attempt = '0';
++		neo7_yr_step('B');
++	}
++#endif
+ #if DEVELOPMENT
+ 	if (tpCall) {
+ 		neo7_tp_attempt = '0';
+@@ -947,6 +1107,11 @@
+ 	neo7_watchdog_pet();
+ 	neo7_barrier();
+ #if DEVELOPMENT
++	if (yr) {
++		neo7_yr_step(neo7_yr_last == 'r' ? 'W' : 'N');
++	}
++#endif
++#if DEVELOPMENT
+ 	if (tpCall) {
+ 		neo7_tp_step(neo7_tp_store ? 'W' : 'N');
+ 	}
+@@ -967,7 +1132,17 @@
+ 		neo7_tp_step('a');
+ 	}
+ #endif
++#if DEVELOPMENT
++	if (yr) {
++		neo7_yr_start('1');
++	}
++#endif
+ 	status = neo7_display_present(&neo7_scanout);
++#if DEVELOPMENT
++	if (yr) {
++		neo7_yr_finish(status);
++	}
++#endif
+ #if DEVELOPMENT
+ 	if (tpCall) {
+ 		realme_neo7_tp_result(status, neo7_scanout.refusal, neo7_tp_irq,
+@@ -992,7 +1167,17 @@
+ 			neo7_tp_step('a');
+ 		}
+ #endif
++#if DEVELOPMENT
++		if (yr) {
++			neo7_yr_start('2');
++		}
++#endif
+ 		status = neo7_display_present_flags(&neo7_scanout, NEO7_PRESENT_ALL);
++#if DEVELOPMENT
++		if (yr) {
++			neo7_yr_finish(status);
++		}
++#endif
+ #if DEVELOPMENT
+ 		if (tpCall) {
+ 			realme_neo7_tp_result(status, neo7_scanout.refusal, neo7_tp_irq,
+@@ -1007,7 +1192,15 @@
+ 		neo7_tp_attempt = 0;
+ 	}
+ #endif
++#if DEVELOPMENT
++	if (yr) {
++		neo7_yr_kind = 0;
++	}
++#endif
+ 	__atomic_store_n(&neo7_present_busy, 0, __ATOMIC_RELEASE);
++#if DEVELOPMENT
++	NEO7_VG_EVENT(yr, "u");
++#endif
+ #if DEVELOPMENT
+ 	if (tpCall) {
+ 		realme_neo7_tp_point(tpLast, 'u');
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -600,6 +600,11 @@
+ 		if (vg) {
+ 			__atomic_store_n(&neo7_vg_sink, THREAD_NULL, __ATOMIC_RELEASE);
+ 			NEO7_VG_EVENT(vg, "l");
++#if DEVELOPMENT
++			if (size != 0) {
++				NEO7_VG_EVENT(vg, "m");
++			}
++#endif
+ 		}
+ #endif
+ #if DEVELOPMENT
+@@ -823,6 +828,11 @@
+ 			}
+ #endif
+ 			_cnputs(flush_buf, nchars_out, console_suspended);
++#if DEVELOPMENT
++			if (vgKind && vgOffset == nchars_out - 1 && flush_buf[vgOffset] == '\n') {
++				NEO7_VG_EVENT(vgKind, "D");
++			}
++#endif
+ #if DEVELOPMENT
+ 			if (lmOffset >= 0) {
+ 				__atomic_store_n(&neo7_lm_lf, NULL, __ATOMIC_RELEASE);
+@@ -1009,6 +1019,9 @@
+ 			realme_neo7_ramoops_mark("Tqo\n");
+ 		}
+ #endif
++#if DEVELOPMENT
++		NEO7_VG_EVENT(vg, "!");
++#endif
+ 		return;
+ 	}
+ 
+@@ -1035,6 +1048,9 @@
+ 					realme_neo7_ramoops_mark("Tq!\n");
+ 				}
+ #endif
++#if DEVELOPMENT
++				NEO7_VG_EVENT(vg, "#");
++#endif
+ 				return;
+ 			}
+ 
+@@ -1114,6 +1130,10 @@
+ #if DEVELOPMENT
+ 	} else if (lm) {
+ 		realme_neo7_ramoops_mark("Tqd\n");
++#endif
++#if DEVELOPMENT
++	} else {
++		NEO7_VG_EVENT(vg, "~");
+ #endif
+ 	}
+ }
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -920,7 +920,15 @@
+ 			realme_neo7_lm_buffer(info_data.str);
+ 		}
+ #endif
++#if DEVELOPMENT
++		const int yrCount =
++#endif
+ 		__doprnt(fmt, ap, console_printbuf_putc, &info_data, 16, TRUE);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_yr_value(vg, 'n', yrCount);
++		}
++#endif
+ 		console_printbuf_clear(&info_data);
+ #if DEVELOPMENT
+ 		if (lm) {
+diff --git a/security/mac_base.c b/security/mac_base.c
+--- a/security/mac_base.c
++++ b/security/mac_base.c
+@@ -809,10 +809,16 @@
+ 		realme_neo7_vg_scope(true);
+ 	}
+ #endif
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++	const int yrPrint1 =
++#endif
+ 	printf("calling mpo_policy_init for %s\n", mpc->mpc_name);
+ #if DEVELOPMENT
+ 	if (vg) {
+ 		realme_neo7_vg_scope(false);
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++		realme_neo7_yr_value(1, 'r', yrPrint1);
++#endif
+ 		realme_neo7_ramoops_mark("Y1-\n");
+ 	}
+ #endif
+@@ -823,6 +829,13 @@
+ 		}
+ #endif
+ 		(*(mpc->mpc_ops->mpo_policy_init))(mpc);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Yi-\n");
++		}
++	} else if (vg) {
++		realme_neo7_ramoops_mark("Yi0\n");
++#endif
+ 	}
+ 
+ 	if (mac_late && mpc->mpc_ops->mpo_policy_initbsd != NULL) {
+@@ -832,7 +845,19 @@
+ 		}
+ #endif
+ 		printf("calling mpo_policy_initbsd for %s\n", mpc->mpc_name);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Yb+\n");
++		}
++#endif
+ 		(*(mpc->mpc_ops->mpo_policy_initbsd))(mpc);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Yb-\n");
++		}
++	} else if (vg) {
++		realme_neo7_ramoops_mark("Yb0\n");
++#endif
+ 	}
+ 
+ #if DEVELOPMENT
+@@ -879,11 +904,17 @@
+ 		realme_neo7_vg_scope(true);
+ 	}
+ #endif
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++	const int yrPrint2 =
++#endif
+ 	printf("Security policy loaded: %s (%s)\n", mpc->mpc_fullname,
+ 	    mpc->mpc_name);
+ #if DEVELOPMENT
+ 	if (vg) {
+ 		realme_neo7_vg_scope(false);
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++		realme_neo7_yr_value(2, 'r', yrPrint2);
++#endif
+ 		realme_neo7_ramoops_mark("Y2-\n");
+ 	}
+ #endif
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -917,6 +917,9 @@
+ #if DEVELOPMENT
+ 	realme_neo7_ramoops_mark("Gv-\n");
+ #endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("V");
++#endif
+ #endif
+ #endif
+ 
+@@ -988,6 +991,9 @@
+ 
+ 	/* No changes to kernel text and rodata beyond this point. */
+ 	kernel_bootstrap_log("machine_lockdown");
++#if DEVELOPMENT
++	NEO7_LM_PHASE("K");
++#endif
+ #if DEVELOPMENT
+ 	realme_neo7_ramoops_mark("JL+\n");
+ #endif

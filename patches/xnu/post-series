@@ -53,3 +53,7 @@ realme-neo7-tp-observe.patch
 # DEVELOPMENT: q0z marks mirror loop exit, not write completion. Its pmsg
 # newline publishes with a DSB before the original mirror barrier and q0C.
 realme-neo7-mirror-exit-observe.patch
+
+# DEVELOPMENT: trace the two exact vnguard LF presents, their real returns
+# and callback decisions, plus writer checkpoints up to machine lockdown.
+realme-neo7-yreturn-observe.patch
