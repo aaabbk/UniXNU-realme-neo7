@@ -5,12 +5,8 @@ realme-neo7-ramoops-console.patch
 # Reserve the full early mapping, including the framebuffer's page offset.
 realme-neo7-early-io-map-reservation.patch
 
-# Realme Neo7 CMD-mode DSI boot console for the UniXNU XNU kernel:
-# early video console acquire, BSS glyph grid, ML6989 inherited scanout push.
-realme-neo7-console-display.patch
-
-# Double the text cell size on the 1264x2780 32-bpp panel.
-realme-neo7-console-style.patch
+# ios27-lk@3e9a3133 XNU console: one WCOMB frame, native VC and MT6989 DSI.
+realme-neo7-ios27-console.patch
 
 # Persistent XNU boot log on the xnu partition SHNGROOT "Log" region:
 # NativeMtkUfs native_ufs_log_* window + console/msgbuf/panic writer.
@@ -26,38 +22,6 @@ realme-neo7-early-irq-gic-handoff.patch
 # scripts/build-native-aes.py and force-loaded by realme-neo7_defconfig.
 realme-neo7-native-aes.patch
 
-# DEVELOPMENT/DEBUG: trace AppleImage4 startup and the NativeAES probe directly
-# in the ramoops pmsg ring, without going through the console.
-realme-neo7-stage-markers.patch
-
-# DEVELOPMENT: keep both text mirrors but skip ordinary VC dispatch from
-# commpage setup through MAC bootstrap. Record boundaries directly in pmsg.
-realme-neo7-display-window.patch
-
-# DEVELOPMENT: correlate CHRP/EphDM calls with their own console LF, drain
-# and present boundaries. Requires the stage markers and display window.
-realme-neo7-nv-observe.patch
-
-# DEVELOPMENT: trace vnguard registration and both exact printf lines, then
-# platform matching and the existing bootlog writer's first round in pmsg.
-realme-neo7-vg-observe.patch
-
-# DEVELOPMENT: follow the lockdown-mode status LF and present results, then
-# trace EARLY_BOOT through P1 and correlate the bootlog worker's first entry.
-realme-neo7-lm-observe.patch
-
-# DEVELOPMENT: bisect the Tp+ present window and record bounded exceptions,
-# panic, restart dispatch and spin evidence directly in the same pmsg ring.
-realme-neo7-tp-observe.patch
-
-# DEVELOPMENT: q0z marks mirror loop exit, not write completion. Its pmsg
-# newline publishes with a DSB before the original mirror barrier and q0C.
-realme-neo7-mirror-exit-observe.patch
-
-# DEVELOPMENT: trace the two exact vnguard LF presents, their real returns
-# and callback decisions, plus writer checkpoints up to machine lockdown.
-realme-neo7-yreturn-observe.patch
-
-# DEVELOPMENT: TP mirror word count and bounded first/middle/last indices.
-# Each pmsg LF may drain writes; use x phases for exception correlation.
-realme-neo7-mirror-progress-observe.patch
+# Non-video boot and writer milestones only. Do not stack the historical
+# display probes or their VC/console dispatch overrides on this path.
+realme-neo7-boot-stages.patch

@@ -1,0 +1,2076 @@
+diff --git a/bsd/kern/kern_guarded.c b/bsd/kern/kern_guarded.c
+index 231dff9ba65d513785719c3b7cdc35fc23c389e1..23dcf00a3e1a05a8244f463bdba7be0a6300893a 100644
+--- a/bsd/kern/kern_guarded.c
++++ b/bsd/kern/kern_guarded.c
+@@ -56,6 +56,9 @@
+ #include <security/mac_framework.h>
+ #include <security/mac_policy.h>
+ #include <pexpert/pexpert.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <sys/sysctl.h>
+ #include <sys/reason.h>
+ #endif
+@@ -1589,7 +1592,17 @@ vnguard_policy_init(void)
+ 	    kVNG_POLICY_EXC_CORPSE | kVNG_POLICY_UPRINTMSG;
+ 	PE_parse_boot_argn("vnguard", &vng_policy_flags, sizeof(vng_policy_flags));
+ 	if (vng_policy_flags) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("Gr+\n");
++		int error = mac_policy_register(&vng_policy_conf, &vng_policy_handle, NULL);
++		realme_neo7_result('G', error);
++#else
+ 		mac_policy_register(&vng_policy_conf, &vng_policy_handle, NULL);
++#endif
++#if DEVELOPMENT
++	} else {
++		realme_neo7_ramoops_mark("Gr0\n");
++#endif
+ 	}
+ }
+ 
+diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
+index 12e01a8185f32d76abd3c461ff12d927b8f48e88..90a13f1e637c2f4f446a8046d38ab291aef8ca4b 100644
+--- a/bsd/kern/lockdown_mode.c
++++ b/bsd/kern/lockdown_mode.c
+@@ -28,6 +28,9 @@
+ #include <IOKit/IOBSD.h>
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IOKitKeysPrivate.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ 
+ static const char * kLockdownModeNVRAMVariableKey = kIOKitSystemGUID ":ldm";
+ 
+@@ -63,15 +66,44 @@ __startup_func
+ void
+ lockdown_mode_init(void)
+ {
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Tn+\n");
++#endif
+ 	if (!PEReadNVRAMBooleanProperty(kLockdownModeNVRAMVariableKey, &lockdown_mode_state)) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("Tn!\n");
++#endif
+ 		printf("lockdown_mode: error getting state from nvram\n");
+ 	}
++#if DEVELOPMENT
++	NEO7_LM_PHASE("p");
++	const int lmResult =
++#endif
+ 	printf("lockdown_mode: lockdown mode in nvram is %s\n", lockdown_mode_state ? "on" : "off");
++#if DEVELOPMENT
++	realme_neo7_result('T', lmResult);
++	NEO7_LM_PHASE("r");
++#endif
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Tm+\n");
++#endif
+ 	lck_mtx_lock(&lockdown_mode_init_mtx);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Tm-\n");
++#endif
+ 	lockdown_mode_init_done = 1;
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Tw+\n");
++#endif
+ 	wakeup(&lockdown_mode_init_done);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Tw-\n");
++#endif
+ 	lck_mtx_unlock(&lockdown_mode_init_mtx);
++#if DEVELOPMENT
++	NEO7_LM_PHASE("u");
++#endif
+ }
+ 
+ #if defined (__i386__) || defined (__x86_64__)
+diff --git a/bsd/kern/subr_prf.c b/bsd/kern/subr_prf.c
+index 518af2ca5aa1c722b8a65a436661c5d0ee843340..24cbb35694271d1c518956d9e1630e7e886f98be 100644
+--- a/bsd/kern/subr_prf.c
++++ b/bsd/kern/subr_prf.c
+@@ -99,6 +99,7 @@
+ 
+ #include <console/serial_protos.h>
+ #include <kern/task.h> /* for get_bsdthreadtask_info() */
++#include <kern/realme_neo7_ramoops.h>
+ #include <kern/sched_prim.h>  /* for preemption_enabled() */
+ #include <libkern/libkern.h>
+ #include <os/log_private.h>
+@@ -472,6 +473,7 @@ vsprintf(char *buf, const char *cfmt, va_list ap)
+ int
+ snprintf(char *str, size_t size, const char *format, ...)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("SN");
+ 	int retval;
+ 	va_list ap;
+ 
+diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
+index ff22ba5bade3e2b69b8bc6fc036a6e678722b519..2bfebf2bc7f0aa285b1fb7f843c1d0249919d619 100644
+--- a/iokit/Kernel/IOLib.cpp
++++ b/iokit/Kernel/IOLib.cpp
+@@ -62,6 +62,10 @@
+ #include <os/log_private.h>
+ #include <sys/msgbuf.h>
+ #include <console/serial_protos.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <string.h>
++#endif
+ 
+ #if IOKITSTATS
+ 
+@@ -1504,6 +1508,11 @@ IOLog(const char *format, ...)
+ 	va_start(ap, format);
+ 	_IOLogv(format, ap, caller);
+ 	va_end(ap);
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("LGR-\n");
++	}
++#endif
+ }
+ 
+ __attribute__((noinline, not_tail_called))
+@@ -1512,11 +1521,61 @@ IOLogv(const char *format, va_list ap)
+ {
+ 	void *caller = __builtin_return_address(0);
+ 	_IOLogv(format, ap, caller);
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("LGR-\n");
++	}
++#endif
+ }
+ 
++#if DEVELOPMENT || DEBUG
++static bool
++realme_neo7_magazine_log(const char *format, va_list ap)
++{
++	if (format == nullptr) {
++		return false;
++	}
++	if (strnstr(format, "magazine", strlen(format)) != nullptr) {
++		return true;
++	}
++	/* 24B156 AppleImage4 normally passes a preformatted third string to IOLog.
++	 * Its allocation-failure path uses IOLogv with the original format above. */
++	const bool prefixed = strcmp(format, "%s:%s%s\n") == 0;
++	if (!prefixed && strcmp(format, "%s") != 0 && strcmp(format, "%s\n") != 0) {
++		return false;
++	}
++	va_list args;
++	va_copy(args, ap);
++	if (prefixed) {
++		(void)va_arg(args, const char *);
++		(void)va_arg(args, const char *);
++	}
++	const char *message = va_arg(args, const char *);
++	va_end(args);
++	return message != nullptr && strnstr(message, "magazine", strlen(message)) != nullptr;
++}
++#endif
++
+ void
+ _IOLogv(const char *format, va_list ap, void *caller)
+ {
++#if DEVELOPMENT
++	/* DEBUG_ALWAYS supplies these literal formats. Never inspect the va_list. */
++	const bool nvPrefix = format && format[0] == '%';
++	const bool nvSize = nvPrefix && !strcmp(format, "%s:%s:%u - _commonSize %#x, _systemSize %#x\n");
++	const bool nvUnsupported = nvPrefix && !strcmp(format, "%s:%s:%u - ephemeral-data-mode not supported\n");
++	const bool nvNoSystem = nvPrefix && !strcmp(format, "%s:%s:%u - No system region, no need to clear\n");
++	const bool nvLog = nvSize || nvUnsupported || nvNoSystem;
++	if (nvLog) {
++		realme_neo7_ramoops_mark(nvSize ? "NS+\n" : (nvUnsupported ? "NU+\n" : "NZ+\n"));
++	}
++#endif
++#if DEVELOPMENT || DEBUG
++	const bool traceMagazine = realme_neo7_magazine_log(format, ap);
++	if (traceMagazine) {
++		realme_neo7_ramoops_mark("LG+\n");
++	}
++#endif
+ 	va_list ap2;
+ 	struct console_printbuf_state info_data;
+ 	console_printbuf_state_init(&info_data, TRUE, TRUE);
+@@ -1529,6 +1588,11 @@ _IOLogv(const char *format, va_list ap, void *caller)
+ 	os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, format, ap, caller);
+ #pragma clang diagnostic pop
+ 
++#if DEVELOPMENT
++	if (nvLog) {
++		realme_neo7_ramoops_mark("NO-\n");
++	}
++#endif
+ 	if (!disable_iolog_serial_output) {
+ 		__doprnt(format, ap2, console_printbuf_putc, &info_data, 16, TRUE);
+ 		console_printbuf_clear(&info_data);
+@@ -1538,6 +1602,20 @@ _IOLogv(const char *format, va_list ap, void *caller)
+ 	assertf(ml_get_interrupts_enabled() || ml_is_quiescing() ||
+ 	    debug_mode_active() || !gCPUsRunning,
+ 	    "IOLog called with interrupts disabled");
++#if DEVELOPMENT
++	if (nvLog) {
++		realme_neo7_ramoops_mark("NI-\n");
++	}
++#endif
++#if DEVELOPMENT || DEBUG
++	if (traceMagazine) {
++		realme_neo7_ramoops_mark("LG-\n");
++	}
++	/* LG- already follows all cleanup. LGR- in the wrappers confirms return. */
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("LG2-\n");
++	}
++#endif
+ }
+ 
+ #if !__LP64__
+diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
+index 89d9702509103d369a4c2a0742cdf7218534d0e5..0a699c7f93b6b7f67da1aea92f3cd3a03e30bbe6 100644
+--- a/iokit/Kernel/IONVRAM.cpp
++++ b/iokit/Kernel/IONVRAM.cpp
+@@ -38,6 +38,11 @@
+ #include <IOKit/IOKitKeysPrivate.h>
+ #include <IOKit/IOBSD.h>
+ #include <kern/debug.h>
++#include "RealmeNeo7DvdiTrace.h"
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <string.h>
++#endif
+ #include <os/system_event_log.h>
+ #include <pexpert/boot.h>
+ #include <sys/csr.h>
+@@ -502,6 +507,7 @@ getNVRAMOpString(IONVRAMOperation op)
+ static bool
+ parseVariableName(const char *key, uuid_t *guidResult, const char **nameResult)
+ {
++	REALME_NEO7_DVDI(key, 'X');
+ 	uuid_string_t temp    = {0};
+ 	size_t        keyLen  = strlen(key);
+ 	bool          ok      = false;
+@@ -532,6 +538,7 @@ parseVariableName(const char *key, uuid_t *guidResult, const char **nameResult)
+ static bool
+ parseVariableName(const OSSymbol *key, uuid_t *guidResult, const char **nameResult)
+ {
++	REALME_NEO7_DVDI(key, 'X');
+ 	return parseVariableName(key->getCStringNoCopy(), guidResult, nameResult);
+ }
+ 
+@@ -771,6 +778,7 @@ skipKey(const OSSymbol *aKey)
+ static OSSharedPtr<const OSSymbol>
+ keyWithGuidAndCString(const uuid_t guid, const char * cstring)
+ {
++	REALME_NEO7_DVDI(cstring, 'Y');
+ 	size_t                      length;
+ 	OSSharedPtr<const OSSymbol> symbolObj;
+ 	char                        *canonicalString;
+@@ -1196,6 +1204,7 @@ exit:
+ OSPtr<OSObject>
+ IODTNVRAMVariables::copyProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'B');
+ 	if (_provider && !skipKey(aKey)) {
+ 		DEBUG_INFO("aKey=%s\n", aKey->getCStringNoCopy());
+ 
+@@ -1208,6 +1217,9 @@ IODTNVRAMVariables::copyProperty(const OSSymbol *aKey) const
+ OSObject *
+ IODTNVRAMVariables::getProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
++	REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey);
++	REALME_NEO7_DVDI(aKey, 'V');
+ 	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
+ 
+ 	return theObject.get();
+@@ -1360,8 +1372,14 @@ IODTNVRAMFormatHandler::handleEphDM(void)
+ 	// For other targets, iBoot clears all the persistent variables
+ 	// So xnu only needs to clear the common region
+ 	entry = IORegistryEntry::fromPath("/product", gIODTPlane);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(entry ? "NV2+\n" : "NV2-\n");
++#endif
+ 	if (entry) {
+ 		prop = entry->copyProperty("ephemeral-data-mode");
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("NV3\n");
++#endif
+ 		if (prop) {
+ 			data = OSDynamicCast(OSData, prop.get());
+ 			if (data) {
+@@ -1370,9 +1388,15 @@ IODTNVRAMFormatHandler::handleEphDM(void)
+ 		}
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV4\n");
++#endif
+ 	require_action(ephDM != 0, exit, DEBUG_ALWAYS("ephemeral-data-mode not supported\n"));
+ 	require_action(getSystemPartitionActive(), exit, DEBUG_ALWAYS("No system region, no need to clear\n"));
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NA!\n");
++#endif
+ 	if (PE_parse_boot_argn("epdm-skip-nvram", &skip, sizeof(skip))) {
+ 		require_action(!(gInternalBuild && (skip == 1)), exit, DEBUG_ALWAYS("Internal build + epdm-skip-nvram set to true, skip nvram clearing\n"));
+ 	}
+@@ -1401,6 +1425,9 @@ IODTNVRAMFormatHandler::handleEphDM(void)
+ 	}
+ 
+ exit:
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV5\n");
++#endif
+ 	return ret;
+ }
+ 
+@@ -1496,7 +1523,13 @@ IODTNVRAM::start(IOService *provider)
+ 
+ 	// This will load the proxied variable data which will call back into
+ 	// IODTNVRAM for the variable sets which will also update the system/common services
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NF+\n");
++#endif
+ 	initImageFormat();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NF-\n");
++#endif
+ 
+ 	version = OSNumber::withNumber(_format->getVersion(), 32);
+ 	_diags->setProperty(kCurrentNVRAMVersionKey, version.get());
+@@ -1598,14 +1631,26 @@ skip:
+ 		_format = IONVRAMV3Handler::init(this, image, size);
+ 		require_action(_format, skip, panic("IONVRAMV3Handler creation failed\n"));
+ 	} else {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("NC+\n");
++#endif
+ 		_format = IONVRAMCHRPHandler::init(this, image, size);
+ 		require_action(_format, skip, panic("IONVRAMCHRPHandler creation failed\n"));
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NT+\n");
++#endif
+ 	status = _format->unserializeVariables();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NT-\n");
++#endif
+ 	verify_noerr_action(status, DEBUG_ERROR("Failed to unserialize variables, status=%08x\n", status));
+ 
+ 	status = _format->getVarDict(localVariables);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NG-\n");
++#endif
+ 	verify_noerr_action(status, DEBUG_ERROR("Failed to get variable dictionary, status=%08x\n", status));
+ 
+ 	dumpDict(localVariables);
+@@ -1836,6 +1881,7 @@ exit:
+ OSSharedPtr<OSObject>
+ IODTNVRAM::copyPropertyWithGUIDAndName(const uuid_t guid, const char *name) const
+ {
++	REALME_NEO7_DVDI(name, 'A');
+ 	OSSharedPtr<const OSSymbol> canonicalKey;
+ 	OSSharedPtr<OSObject>       theObject;
+ 	uuid_t                      newGuid;
+@@ -1875,6 +1921,7 @@ exit:
+ OSSharedPtr<OSObject>
+ IODTNVRAM::copyProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'Q');
+ 	const char            *variableName;
+ 	uuid_t                varGuid;
+ 
+@@ -1891,6 +1938,7 @@ IODTNVRAM::copyProperty(const OSSymbol *aKey) const
+ OSSharedPtr<OSObject>
+ IODTNVRAM::copyProperty(const char *aKey) const
+ {
++	REALME_NEO7_DVDI(aKey, 'Q');
+ 	OSSharedPtr<const OSSymbol> keySymbol;
+ 	OSSharedPtr<OSObject>       theObject;
+ 
+@@ -1902,12 +1950,34 @@ IODTNVRAM::copyProperty(const char *aKey) const
+ 	return theObject;
+ }
+ 
++#if DEVELOPMENT || DEBUG
++static bool
++isDvdiKey(const char *key)
++{
++	return key != nullptr && strnstr(key, ":krn.dvdi", strlen(key)) != nullptr;
++}
++#endif
++
+ OSObject *
+ IODTNVRAM::getProperty(const OSSymbol *aKey) const
+ {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
++	REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey);
++	REALME_NEO7_DVDI(aKey, 'N');
++#if DEVELOPMENT || DEBUG
++	const bool trace = aKey != nullptr && isDvdiKey(aKey->getCStringNoCopy());
++	if (trace) {
++		realme_neo7_ramoops_mark("D+\n");
++	}
++#endif
+ 	// The shared pointer gets released at the end of the function,
+ 	// and returns a view into theObject.
+ 	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("D-\n");
++	}
++#endif
+ 
+ 	return theObject.get();
+ }
+@@ -1915,9 +1985,23 @@ IODTNVRAM::getProperty(const OSSymbol *aKey) const
+ OSObject *
+ IODTNVRAM::getProperty(const char *aKey) const
+ {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
++	REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey);
++	REALME_NEO7_DVDI(aKey, 'N');
++#if DEVELOPMENT || DEBUG
++	const bool trace = isDvdiKey(aKey);
++	if (trace) {
++		realme_neo7_ramoops_mark("D+\n");
++	}
++#endif
+ 	// The shared pointer gets released at the end of the function,
+ 	// and returns a view into theObject.
+ 	OSSharedPtr<OSObject> theObject = copyProperty(aKey);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("D-\n");
++	}
++#endif
+ 
+ 	return theObject.get();
+ }
+diff --git a/iokit/Kernel/IONVRAMCHRPHandler.cpp b/iokit/Kernel/IONVRAMCHRPHandler.cpp
+index 0cc7f6e5d3cccd40bced0a2d7ee2116666375dea..bd870973ca6d9c72e1a92d8e2160e34872d25c5d 100644
+--- a/iokit/Kernel/IONVRAMCHRPHandler.cpp
++++ b/iokit/Kernel/IONVRAMCHRPHandler.cpp
+@@ -581,9 +581,18 @@ IONVRAMCHRPHandler::unserializeVariables(void)
+ 		}
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV0\n");
++#endif
+ 	DEBUG_ALWAYS("_commonSize %#x, _systemSize %#x\n", _commonPartitionSize, _systemPartitionSize);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV1\n");
++#endif
+ 
+ 	ret = handleEphDM();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV6\n");
++#endif
+ 	verify_noerr_action(ret, panic("handleEphDM failed with ret=%08x", ret));
+ 
+ 	DEBUG_INFO("_commonUsed %#x, _systemUsed %#x\n", _commonUsed, _systemUsed);
+@@ -598,6 +607,9 @@ IONVRAMCHRPHandler::unserializeVariables(void)
+ 		DEBUG_INFO("%s=%u\n", kNVRAMCommonUsedKey, getCommonUsed());
+ 	}
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV7\n");
++#endif
+ 	// Create the boot-args property if it is not in the dictionary.
+ 	if (_provider->getProperty(kIONVRAMBootArgsKey) == nullptr) {
+ 		propSymbol = OSSymbol::withCString(kIONVRAMBootArgsKey);
+@@ -609,6 +621,9 @@ IONVRAMCHRPHandler::unserializeVariables(void)
+ 	_newData = true;
+ 
+ 	DEBUG_INFO("%s _varDict=%p\n", __FUNCTION__, _varDict ? _varDict.get() : nullptr);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("NV8\n");
++#endif
+ 
+ 	return ret;
+ }
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index 9ba2b972d3c6b00fddb49ac56f83e62d32b1d440..fe46cb904ec7d73573c00bd26f0c764565b11e64 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -63,6 +63,9 @@ extern "C" {
+ #include <uuid/uuid.h>
+ #include <sys/sysctl.h>
+ }
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ 
+ #define kShutdownTimeout    30 //in secs
+ 
+@@ -128,6 +131,9 @@ IOPlatformExpert::attach( IOService * provider )
+ bool
+ IOPlatformExpert::start( IOService * provider )
+ {
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jp+\n");
++#endif
+ 	IORangeAllocator *  physicalRanges;
+ 	OSData *            busFrequency;
+ 	uint32_t            debugFlags;
+@@ -154,7 +160,13 @@ IOPlatformExpert::start( IOService * provider )
+ 
+ 	// Register the presence or lack thereof a system
+ 	// PCI address mapper with the IOMapper class
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jd+\n");
++#endif
+ 	IOMapper::setMapperRequired(NULL != getProperty(kIOPlatformMapperPresentKey));
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jd-\n");
++#endif
+ 
+ 	gIOInterruptControllers = OSDictionary::withCapacity(1);
+ 	gIOInterruptControllersLock = IOLockAlloc();
+@@ -172,7 +184,13 @@ IOPlatformExpert::start( IOService * provider )
+ 	setProperty("Platform Memory Ranges", physicalRanges);
+ 	OSSafeReleaseNULL(physicalRanges);
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Js+\n");
++#endif
+ 	setPlatform( this );
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Js-\n");
++#endif
+ 	gIOPlatform = this;
+ 
+ 	PMInstantiatePowerDomains();
+diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
+index 1d6b3aab856cbdc868774d476fbc84754fa110e5..60716180960f411ba58930e4604f2de1e322f60b 100644
+--- a/iokit/Kernel/IORegistryEntry.cpp
++++ b/iokit/Kernel/IORegistryEntry.cpp
+@@ -40,6 +40,7 @@
+ #include <machine/atomic.h>
+ 
+ #include "IOKitKernelInternal.h"
++#include "RealmeNeo7DvdiTrace.h"
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+@@ -480,6 +481,7 @@ IORegistryEntry::setPropertyTable( OSDictionary * dict )
+ OSObject *                                                              \
+ IORegistryEntry::copyProperty( type * aKey) constant                    \
+ {                                                                       \
++    REALME_NEO7_DVDI(aKey, 'C');                                        \
+     OSObject *	obj;                                                    \
+                                                                         \
+     PLOCK;                                                              \
+@@ -497,6 +499,9 @@ IORegistryEntry::getProperty( type *                  aKey, \
+ 	                      const IORegistryPlane * plane, \
+ 	                      IOOptionBits            options ) constant \
+ { \
++    REALME_NEO7_IMAGE4_SCOPE("GK"); \
++    REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey); \
++    REALME_NEO7_DVDI(aKey, 'T'); \
+     OSObject * obj = getProperty( aKey ); \
+     \
+     if ( (NULL == obj) && plane && (options & kIORegistryIterateRecursively) ) { \
+@@ -521,6 +526,7 @@ IORegistryEntry::copyProperty( type *                  aKey, \
+ 	                      const IORegistryPlane * plane, \
+ 	                      IOOptionBits            options ) constant \
+ { \
++    REALME_NEO7_DVDI(aKey, 'U'); \
+     OSObject * obj = copyProperty( aKey ); \
+     \
+     if ( (NULL == obj) && plane && (options & kIORegistryIterateRecursively) ) { \
+@@ -602,18 +608,21 @@ wrap5(const char, const)           // copyProperty() w/plane definition
+ bool
+ IORegistryEntry::propertyExists(const OSSymbol * aKey)
+ {
++	REALME_NEO7_DVDI(aKey, 'E');
+ 	return NULL != getProperty(aKey);
+ }
+ 
+ bool
+ IORegistryEntry::propertyExists(const OSString * aKey)
+ {
++	REALME_NEO7_DVDI(aKey, 'E');
+ 	return NULL != getProperty(aKey);
+ }
+ 
+ bool
+ IORegistryEntry::propertyExists(const char * aKey)
+ {
++	REALME_NEO7_DVDI(aKey, 'E');
+ 	return NULL != getProperty(aKey);
+ }
+ 
+@@ -622,6 +631,7 @@ bool
+ IORegistryEntry::propertyHasValue(const OSSymbol * aKey,
+     const OSObject * value)
+ {
++	REALME_NEO7_DVDI(aKey, 'H');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -635,6 +645,7 @@ bool
+ IORegistryEntry::propertyHasValue(const OSString * aKey,
+     const OSObject * value)
+ {
++	REALME_NEO7_DVDI(aKey, 'H');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -648,6 +659,7 @@ bool
+ IORegistryEntry::propertyHasValue(const char * aKey,
+     const OSObject * value)
+ {
++	REALME_NEO7_DVDI(aKey, 'H');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -663,6 +675,7 @@ IORegistryEntry::propertyExists(const OSSymbol * aKey,
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'F');
+ 	return NULL != getProperty(aKey, plane, options);
+ }
+ 
+@@ -671,6 +684,7 @@ IORegistryEntry::propertyExists(const OSString * aKey,
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'F');
+ 	return NULL != getProperty(aKey, plane, options);
+ }
+ bool
+@@ -678,6 +692,7 @@ IORegistryEntry::propertyExists(const char * aKey,
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'F');
+ 	return NULL != getProperty(aKey, plane, options);
+ }
+ 
+@@ -688,6 +703,7 @@ IORegistryEntry::propertyHasValue(const OSSymbol * aKey,
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'J');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -703,6 +719,7 @@ IORegistryEntry::propertyHasValue(const OSString * aKey,
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'J');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -718,6 +735,7 @@ IORegistryEntry::propertyHasValue(const char * aKey,
+     const IORegistryPlane * plane,
+     uint32_t                options) const
+ {
++	REALME_NEO7_DVDI(aKey, 'J');
+ 	const OSObject * found;
+ 	bool  result;
+ 
+@@ -731,6 +749,9 @@ IORegistryEntry::propertyHasValue(const char * aKey,
+ OSObject *
+ IORegistryEntry::getProperty( const OSSymbol * aKey) const
+ {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
++	REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey);
++	REALME_NEO7_DVDI(aKey, 'G');
+ 	OSObject * obj;
+ 
+ 	PLOCK;
+@@ -825,6 +846,9 @@ IORegistryEntry::runPropertyActionBlock(ActionBlock block)
+ OSObject *
+ IORegistryEntry::getProperty( const OSString * aKey) const
+ {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
++	REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey);
++	REALME_NEO7_DVDI(aKey, 'G');
+ 	const OSSymbol * tmpKey = OSSymbol::withString( aKey );
+ 	OSObject * obj = getProperty( tmpKey );
+ 
+@@ -835,6 +859,9 @@ IORegistryEntry::getProperty( const OSString * aKey) const
+ OSObject *
+ IORegistryEntry::getProperty( const char * aKey) const
+ {
++	REALME_NEO7_IMAGE4_SCOPE("GK");
++	REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(aKey);
++	REALME_NEO7_DVDI(aKey, 'G');
+ 	const OSSymbol * tmpKey = OSSymbol::withCString( aKey );
+ 	OSObject * obj = getProperty( tmpKey );
+ 
+@@ -1567,6 +1594,7 @@ IORegistryEntry::fromPath(
+ 	int *                   length,
+ 	IORegistryEntry *       fromEntry )
+ {
++	REALME_NEO7_IMAGE4_SCOPE("FP");
+ 	IORegistryEntry *   where = NULL;
+ 	IORegistryEntry *   aliasEntry = NULL;
+ 	IORegistryEntry *   next;
+diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
+index 5e2809065fedd0730008f47ee68e227a399e9547..c8c4369c249a4f99c00c057dc1580a2b6f3300da 100644
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -59,6 +59,9 @@
+ #include <IOKit/IOCPU.h>
+ #include <Exclaves/Exclaves.h>
+ #include <kern/cs_blobs.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <mach/sync_policy.h>
+ #include <mach/thread_info.h>
+ #include <machine/atomic.h>
+@@ -1568,7 +1571,14 @@ IOService::callPlatformFunction( const char * functionName,
+ IOPlatformExpert *
+ IOService::getPlatform( void )
+ {
++#if DEVELOPMENT
++	/* Report exactly the value this invocation returns, never a second sample. */
++	IOPlatformExpert * const observed = gIOPlatform;
++	realme_neo7_bootlog_platform(observed != nullptr);
++	return observed;
++#else
+ 	return gIOPlatform;
++#endif
+ }
+ 
+ class IOPMrootDomain *
+@@ -1595,6 +1605,9 @@ void
+ IOService::setPlatform( IOPlatformExpert * platform)
+ {
+ 	gIOPlatform = platform;
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(platform ? "Js1\n" : "Js0\n");
++#endif
+ 	gIOResources->attachToParent( gIOServiceRoot, gIOServicePlane );
+ 
+ 	gIOUserResources->attachToParent( gIOServiceRoot, gIOServicePlane );
+@@ -6820,6 +6833,11 @@ IOService *
+ IOService::waitForMatchingService( OSDictionary * matching,
+     uint64_t timeout)
+ {
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("W+\n");
++	}
++#endif
+ 	return IOService::waitForMatchingServiceWithToken(matching, timeout, NULL);
+ }
+ 
+@@ -6827,6 +6845,11 @@ IOService *
+ IOService::waitForService( OSDictionary * matching,
+     mach_timespec_t * timeout )
+ {
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_ramoops_mark("WS+\n");
++	}
++#endif
+ 	IOService * result;
+ 	uint64_t    timeoutNS;
+ 
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+index 95553a027b490c4a6904c948809b3a5e74da1452..8c52bf2441259a576fc9e6f744c72c5be7c90028 100644
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -47,6 +47,9 @@
+ #include <IOKit/IOInterruptAccountingPrivate.h>
+ #include <IOKit/assert.h>
+ #include <sys/conf.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ 
+ #include "IOKitKernelInternal.h"
+ 
+@@ -179,7 +182,13 @@ StartIOKitMatching(void)
+ {
+ 	SOCD_TRACE_XNU(START_IOKIT, SOCD_TRACE_MODE_NONE);
+ 	assert(gRootNub != NULL);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jr+\n");
++#endif
+ 	bool ok = gRootNub->startIOServiceMatching();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(ok ? "Jr1\n" : "Jr0\n");
++#endif
+ 	if (__improbable(!ok)) {
+ 		panic("Failed to start IOService matching");
+ 	}
+diff --git a/iokit/Kernel/RealmeNeo7DvdiTrace.h b/iokit/Kernel/RealmeNeo7DvdiTrace.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ed11289b278b10653c6967b38fb2d018e58f01a
+--- /dev/null
++++ b/iokit/Kernel/RealmeNeo7DvdiTrace.h
+@@ -0,0 +1,118 @@
++#ifndef REALME_NEO7_DVDI_TRACE_H
++#define REALME_NEO7_DVDI_TRACE_H
++
++#include <kern/realme_neo7_ramoops.h>
++#if DEVELOPMENT || DEBUG
++#include <libkern/c++/OSSymbol.h>
++#include <string.h>
++
++/* NVRAM keys may be qualified as GUID:name. Drop that namespace and
++ * suppress any remaining GUID, including a bare GUID key. */
++static inline bool
++realme_neo7_guid_prefix(const char *s, size_t len)
++{
++	if (len < 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-') {
++		return false;
++	}
++	for (size_t i = 0; i < 36; i++) {
++		const char c = s[i];
++		if (i != 8 && i != 13 && i != 18 && i != 23 &&
++		    !(c >= '0' && c <= '9') && !(c >= 'A' && c <= 'F') && !(c >= 'a' && c <= 'f')) {
++			return false;
++		}
++	}
++	return true;
++}
++
++/* Key name only. One bounded line, no property access, allocation or printf. */
++static inline void
++realme_neo7_mark_key(const char *key)
++{
++	if (key == nullptr) {
++		realme_neo7_ramoops_mark("K:<null>\n");
++		return;
++	}
++	constexpr size_t limit = 48;
++	char line[2 + limit + 3 + 2] = { 'K', ':' };
++	if (realme_neo7_guid_prefix(key, strnlen(key, 36)) && key[36] == ':') {
++		key += 37;
++	}
++	/* Look ahead far enough to avoid printing even part of a GUID at the cut. */
++	const size_t len = strnlen(key, limit + 36);
++	size_t pos = 2;
++	for (size_t i = 0; i < len && i < limit; i++) {
++		if (realme_neo7_guid_prefix(key + i, len - i)) {
++			realme_neo7_ramoops_mark("K:<guid>\n");
++			return;
++		}
++		const char c = key[i];
++		line[pos++] = (c >= 0x20 && c <= 0x7e) ? c : '.';
++	}
++	if (len > limit) {
++		line[pos++] = '.';
++		line[pos++] = '.';
++		line[pos++] = '.';
++	}
++	line[pos++] = '\n';
++	line[pos] = '\0';
++	realme_neo7_ramoops_mark(line);
++}
++
++static inline void
++realme_neo7_mark_key(const OSString *key)
++{
++	realme_neo7_mark_key(key ? key->getCStringNoCopy() : nullptr);
++}
++
++/* Only on the DEVELOPMENT/DEBUG AppleImage4 start thread: the original
++ * lookup can crash on an invalid NULL key (withCString calls strnlen).
++ * Treat just that input as a miss; empty strings still use the normal path. */
++#define REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(key) do { \
++	if (realme_neo7_is_image4_start_thread()) { \
++		realme_neo7_mark_key(key); \
++		if ((key) == nullptr) { \
++			return nullptr; \
++		} \
++	} \
++} while (0)
++
++/* Only keys containing "dvdi". Never log the key or value.
++ * Suffix: 1 = OSSymbol, 2 = OSString, 3 = C string; +/- = entry/scope exit.
++ * Registry: G/C get/copy, T/U get/copy with plane, E/H exists/hasValue,
++ * F/J exists/hasValue with plane. NVRAM: N/Q get/copy, V/B variables get/copy,
++ * X parse name, A copy by GUID and name, Y build canonical key.
++ * Scope exit covers early returns and local smart-pointer cleanup. */
++class RealmeNeo7DvdiTrace final {
++	char code[5];
++
++	RealmeNeo7DvdiTrace(const char *key, char op, char kind) : code{op, kind, '+', '\n', '\0'}
++	{
++		if (key != nullptr && strnstr(key, "dvdi", strlen(key)) != nullptr) {
++			realme_neo7_ramoops_mark(code);
++		} else {
++			code[0] = '\0';
++		}
++	}
++
++public:
++	RealmeNeo7DvdiTrace(const OSSymbol *key, char op) :
++	    RealmeNeo7DvdiTrace(key ? key->getCStringNoCopy() : nullptr, op, '1') {}
++	RealmeNeo7DvdiTrace(const OSString *key, char op) :
++	    RealmeNeo7DvdiTrace(key ? key->getCStringNoCopy() : nullptr, op, '2') {}
++	RealmeNeo7DvdiTrace(const char *key, char op) : RealmeNeo7DvdiTrace(key, op, '3') {}
++
++	~RealmeNeo7DvdiTrace()
++	{
++		if (code[0] != '\0') {
++			code[2] = '-';
++			realme_neo7_ramoops_mark(code);
++		}
++	}
++};
++
++#define REALME_NEO7_DVDI(key, op) RealmeNeo7DvdiTrace realmeDvdiTrace(key, op)
++#else
++#define REALME_NEO7_TRACE_KEY_OR_RETURN_NULL(key) ((void)0)
++#define REALME_NEO7_DVDI(key, op) ((void)0)
++#endif
++#endif
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+index d19ca745dbe5a93befabaff49cc7a2b1b326fb56..95e37027cc73404e40f13c892cbb4d20846b16ec 100644
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -71,6 +71,9 @@ extern "C" {
+ #include <vm/vm_kern_xnu.h>
+ #include <sys/sysctl.h>
+ #include <kern/task.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <os/cpp_util.h>
+ 
+ #include <libkern/OSKextLibPrivate.h>
+@@ -8513,13 +8516,32 @@ OSKext::start(bool startDependenciesFlag)
+ 	OSKextLogKextInfo(this, kmod_info->address, kmod_info->size, firehose_tracepoint_code_load);
+ 	result = OSRuntimeInitializeCPP(this);
+ 	if (result == KERN_SUCCESS) {
++#if DEVELOPMENT || DEBUG
++		const bool image4 = strcmp(getIdentifierCString(), "com.apple.security.AppleImage4") == 0;
++		if (image4) {
++			realme_neo7_trace_image4_random(true);
++		}
++#endif
+ #if defined(XNU_SOURCE_CORECRYPTO14)
+ 		if (kmod_info == source_corecrypto14_original()) {
+ 			/* The kernel already started the original corecrypto; share that one result. */
+ 			result = source_corecrypto14_start_once(kmod_info, kmodStartData);
+ 		} else
+ #endif
+-		result = startfunc(kmod_info, kmodStartData);
++		{
++#if DEVELOPMENT
++			if (image4) {
++				realme_neo7_ramoops_mark("P1 K>\n");
++			}
++#endif
++			result = startfunc(kmod_info, kmodStartData);
++		}
++#if DEVELOPMENT || DEBUG
++		if (image4) {
++			realme_neo7_trace_image4_random(false);
++			realme_neo7_ramoops_mark("K-\n");
++		}
++#endif
+ 	}
+ 
+ 	/* A boot collection component whose start leaves its security policy unregistered names its
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index a3b20c97c3096e49ed3f14c83c4771d2f131f7b7..9050755438507a797af0ccd5b5aaa3862cecc7b0 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -41,6 +41,9 @@
+ 
+ #include <kern/debug.h>
+ #include <kern/exc_guard.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <kern/restartable.h>
+ #include <kern/socd_client.h>
+ #include <kern/task.h>
+@@ -767,6 +770,29 @@ is_platform_error(uint64_t esr)
+ 	       is_table_walk_error(fault_code);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++/* No console, formatter or allocation in a synchronous exception. Avoid
++ * recursing into the ring if the diagnostic write itself takes an abort. */
++static __attribute__((noinline)) void
++realme_neo7_sync_mark(const arm_saved_state_t *state, uint64_t esr, uint64_t far)
++{
++	static bool recording;
++	if (__atomic_exchange_n(&recording, true, __ATOMIC_RELAXED)) {
++		return;
++	}
++	realme_neo7_ramoops_mark("\nEX+\n");
++	const uint64_t regs[] = { esr, (uint64_t)get_saved_state_pc(state), far };
++	char line[] = "EXC:0000000000000000:0000000000000000:0000000000000000\n";
++	for (unsigned int i = 0; i < 3; ++i) {
++		for (unsigned int j = 0; j < 16; ++j) {
++			line[4 + 17 * i + j] = "0123456789abcdef"[(regs[i] >> (60 - 4 * j)) & 0xf];
++		}
++	}
++	realme_neo7_ramoops_mark(line);
++	__atomic_store_n(&recording, false, __ATOMIC_RELAXED);
++}
++#endif
++
+ void
+ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
+ {
+@@ -784,6 +810,11 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+ #endif /* CONFIG_XNUPOST */
+ 
+ 	ASSERT_CONTEXT_SANITY(context);
++#if DEVELOPMENT || DEBUG
++	if (realme_neo7_is_image4_start_thread()) {
++		realme_neo7_sync_mark(state, esr, far);
++	}
++#endif
+ 
+ 	task_vtimer_check(thread);
+ 
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index 3cd3ea8b93a27ed8bcaada0f56d8384e9c1822e7..84cbfd7095edca9d56e7f2b76db24686ef63b70b 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -287,6 +287,7 @@ _cnputc(char c, bool poll)
+ static inline void
+ _cnputs(char *c, int size, bool poll)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("CS");
+ 	if (disableConsoleOutput) {
+ 		return;
+ 	}
+@@ -532,6 +533,7 @@ console_resume()
+ void
+ console_write(char *str, int size)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("CP");
+ 	if (disableConsoleOutput) {
+ 		return;
+ 	}
+diff --git a/osfmk/kern/Makefile b/osfmk/kern/Makefile
+index f295db69e89695cced58f45f2377b4fb1b04b159..a623fe8727061b205a54f512f444e5e55cb60288 100644
+--- a/osfmk/kern/Makefile
++++ b/osfmk/kern/Makefile
+@@ -139,6 +139,7 @@ PRIVATE_EXPORT_FILES = \
+ 
+ XNU_ONLY_EXPORTS = \
+ 	boot_progress.h \
++	realme_neo7_ramoops.h \
+ 	arcade.h \
+ 	btlog.h \
+ 	cpc.h \
+diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
+index 74b028f038fdf5916b178e9d98e364b0d45aea30..12c6072dc59db91788a9f206b02a9cfd7c5c1b85 100644
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -73,6 +73,7 @@
+ #include <kern/counter.h>
+ #include <kern/zalloc_internal.h>
+ #include <kern/kalloc.h>
++#include <kern/realme_neo7_ramoops.h>
+ #include <kern/ledger.h>
+ #include <kern/backtrace.h>
+ #include <vm/vm_kern_internal.h>
+@@ -2571,6 +2572,7 @@ kalloc_data_external(vm_size_t size, zalloc_flags_t flags);
+ void *
+ kalloc_data_external(vm_size_t size, zalloc_flags_t flags)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("KA");
+ 	flags = Z_VM_TAG_BT(flags & Z_KPI_MASK, VM_KERN_MEMORY_KALLOC_DATA);
+ 	return kheap_alloc(KHEAP_DATA_PRIVATE, size, flags);
+ }
+@@ -3032,6 +3034,7 @@ kfree_data_external(void *ptr, vm_size_t size);
+ void
+ kfree_data_external(void *ptr, vm_size_t size)
+ {
++	REALME_NEO7_IMAGE4_SCOPE("F");
+ 	return kheap_free(KHEAP_DATA_PRIVATE, ptr, size);
+ }
+ 
+diff --git a/osfmk/kern/realme_neo7_bootlog.c b/osfmk/kern/realme_neo7_bootlog.c
+index 347479f7bede3b0600c8353a98c2dd228ef8d053..f17935e286c4ebc138f082fa96a7601f6e9530c5 100644
+--- a/osfmk/kern/realme_neo7_bootlog.c
++++ b/osfmk/kern/realme_neo7_bootlog.c
+@@ -22,6 +22,9 @@
+ #include <kern/misc_protos.h>
+ #include <IOKit/IOLib.h>
+ #include <pexpert/pexpert.h>
++#if DEVELOPMENT
++#include <machine/machine_routines.h>
++#endif
+ 
+ extern int vsnprintf(char *, size_t, const char *, va_list);
+ 
+@@ -82,6 +85,51 @@ static volatile int bootlog_started;
+ static volatile int bootlog_panicked;
+ static volatile int bootlog_done;
+ 
++#if DEVELOPMENT
++/* Only the single writer accesses these flags. The pointer is also tested
++ * by other callers of IOService::getPlatform(), never dereferenced. */
++static thread_t neo7_open_owner;
++static bool neo7_saw_wait, neo7_saw_platform;
++static bool neo7_first_round = true;
++
++void
++realme_neo7_bootlog_platform(bool ready)
++{
++	thread_t owner = __atomic_load_n(&neo7_open_owner, __ATOMIC_ACQUIRE);
++	if (owner == THREAD_NULL || owner != current_thread() || ml_at_interrupt_context()) {
++		return;
++	}
++	/* Consume only the first getPlatform in this open attempt. */
++	__atomic_store_n(&neo7_open_owner, THREAD_NULL, __ATOMIC_RELEASE);
++	if (ready) {
++		neo7_saw_platform = true;
++		realme_neo7_ramoops_mark("WP1\n");
++	} else if (!neo7_saw_wait) {
++		neo7_saw_wait = true;
++		realme_neo7_ramoops_mark("WP0\n");
++	}
++}
++
++static void
++neo7_open_reason(const char *why)
++{
++	if (!strcmp(why, "transport stopped")) {
++		realme_neo7_ramoops_mark("WOt\n");
++	} else if (!strcmp(why, "transport failed")) {
++		realme_neo7_ramoops_mark("WOf\n");
++	} else if (!strcmp(why, "already open")) {
++		realme_neo7_ramoops_mark("WOa\n");
++	} else if (!strcmp(why, "no verified unixnu Log region")) {
++		realme_neo7_ramoops_mark("WOv\n");
++	} else if (!strcmp(why, "device not ready")) {
++		realme_neo7_ramoops_mark("WOd\n");
++	} else if (!strcmp(why, "lu write protected")) {
++		realme_neo7_ramoops_mark("WOp\n");
++	} else {
++		realme_neo7_ramoops_mark("WO?\n");
++	}
++}
++#endif
+ static uint64_t
+ bootlog_now_ns(void)
+ {
+@@ -199,6 +247,11 @@ msg_stream_write(void)
+ 	uint64_t first, end;
+ 	int ok = 1;
+ 	if (msg_stream.written == msg_stream.head) {
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wi=\n");
++		}
++#endif
+ 		return 1;
+ 	}
+ 	first = msg_stream.written / kBlock;
+@@ -212,8 +265,18 @@ msg_stream_write(void)
+ 		if (n > kMsgBlocks - at) {
+ 			n = kMsgBlocks - at;
+ 		}
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wi+\n");
++		}
++#endif
+ 		ok = native_ufs_log_write(kMsgFirst + at, n,
+ 		    bootlog_msg_ring + (uint64_t)at * kBlock);
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(ok ? "Wi1\n" : "Wi0\n");
++		}
++#endif
+ 		first += n;
+ 	}
+ 	if (ok) {
+@@ -222,9 +285,27 @@ msg_stream_write(void)
+ 	return ok;
+ }
+ 
++#if DEVELOPMENT
++/* '0' means no bootstrap checkpoint yet. The writer can run before WR. */
++static char neo7_lm_checkpoint = '0';
++static bool neo7_lm_entered;
++
++void
++realme_neo7_lm_phase(const char *pending, const char *entered)
++{
++	__atomic_store_n(&neo7_lm_checkpoint, pending[1], __ATOMIC_RELEASE);
++	realme_neo7_ramoops_mark(__atomic_load_n(&neo7_lm_entered, __ATOMIC_ACQUIRE) ? entered : pending);
++}
++#endif
+ static void
+ bootlog_writer(void *arg, wait_result_t result)
+ {
++#if DEVELOPMENT
++	/* First execution of the actual continuation, not just a runnable thread. */
++	__atomic_store_n(&neo7_lm_entered, true, __ATOMIC_RELEASE);
++	char lmAt[] = "Z@0\n";
++	lmAt[2] = __atomic_load_n(&neo7_lm_checkpoint, __ATOMIC_ACQUIRE);
++#endif
+ 	uint64_t first = 0, blocks = 0;
+ 	const char *why = "";
+ 	uint64_t start_ns;
+@@ -232,20 +313,67 @@ bootlog_writer(void *arg, wait_result_t result)
+ 
+ 	(void)arg;
+ 	(void)result;
++#if DEVELOPMENT
++	bool firstSleep = true, afterPlatform = false;
++	realme_neo7_ramoops_mark("Ww+\n");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(lmAt);
++#endif
++#endif
+ 	thread_set_thread_name(current_thread(), "realme_bootlog");
+ 	bootlog_state = 1;
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("WO+\n");
++	__atomic_store_n(&neo7_open_owner, current_thread(), __ATOMIC_RELEASE);
++#endif
+ 	while (!native_ufs_log_open(&first, &blocks, &why)) {
++#if DEVELOPMENT
++		__atomic_store_n(&neo7_open_owner, THREAD_NULL, __ATOMIC_RELEASE);
++#endif
+ 		if (bootlog_panicked || strcmp(why, "no root layout") != 0) {
+ 			if (!bootlog_panicked) {
+ 				bootlog_state = 3;
++#if DEVELOPMENT
++				neo7_open_reason(why);
++			} else {
++				realme_neo7_ramoops_mark("W!o\n");
++#endif
+ 			}
+ 			return;
+ 		}
++#if DEVELOPMENT
++		/* This retry also covers an unavailable transport AFTER platform. */
++		if (neo7_saw_platform && !afterPlatform) {
++			afterPlatform = true;
++			realme_neo7_ramoops_mark("WOn\n");
++		} else if (firstSleep) {
++			realme_neo7_ramoops_mark("WO0\n");
++		}
++#endif
+ 		IOSleep(10); /* Only until the platform and boot transport are available. */
++#if DEVELOPMENT
++		if (firstSleep) {
++			firstSleep = false;
++			realme_neo7_ramoops_mark("Ww-\n");
++		}
++		if (!neo7_saw_platform) {
++			__atomic_store_n(&neo7_open_owner, current_thread(), __ATOMIC_RELEASE);
++		}
++#endif
+ 	}
++#if DEVELOPMENT
++	__atomic_store_n(&neo7_open_owner, THREAD_NULL, __ATOMIC_RELEASE);
++	realme_neo7_ramoops_mark("WO1\n");
++#endif
+ 	if (blocks < kSlotFirst + kSlotBlocks || bootlog_panicked) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark(blocks < kSlotFirst + kSlotBlocks ? "WG0\n" : "W!g\n");
++#endif
+ 		return;
+ 	}
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("WG1\n");
++#endif
+ 	memset(&bootlog_h, 0, sizeof(bootlog_h));
+ 	memcpy(bootlog_h.magic, "SHLOG001", 8);
+ 	bootlog_h.version = 5;
+@@ -271,11 +399,26 @@ bootlog_writer(void *arg, wait_result_t result)
+ 		uint32_t now;
+ 
+ 		if (bootlog_panicked) {
++#if DEVELOPMENT
++			if (neo7_first_round) {
++				realme_neo7_ramoops_mark("W!r\n");
++			}
++#endif
+ 			return;
+ 		}
+ 		now = (uint32_t)((bootlog_now_ns() - start_ns) / 1000000000ULL);
+ 
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wc+\n");
++		}
++#endif
+ 		msg_stream_round(&bootlog_h.msg_resyncs);
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wc-\n");
++		}
++#endif
+ 
+ 		memset(bootlog_slot_buf, 0, sizeof(bootlog_slot_buf));
+ 		text_len = bootlog_copy_console(bootlog_slot_buf,
+@@ -285,14 +428,41 @@ bootlog_writer(void *arg, wait_result_t result)
+ 			slot_used = kSlotBlocks;
+ 		}
+ 		slot_index = bootlog_h.slots_written % bootlog_h.slot_count;
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("Wb+\n");
++		}
++#endif
+ 		ok &= native_ufs_log_write(
+ 		    kSlotFirst + (uint64_t)slot_index * kSlotBlocks,
+ 		    slot_used, bootlog_slot_buf);
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(ok ? "Wb1\n" : "Wb0\n");
++		}
++#endif
+ 
+ 		if (bootlog_panicked) {
++#if DEVELOPMENT
++			if (neo7_first_round) {
++				realme_neo7_ramoops_mark("W!s\n");
++			}
++#endif
+ 			return;
+ 		}
++#if DEVELOPMENT
++		/* Use each raw return, not a previous failure folded into ok. */
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("WM+\n");
++		}
++		int step = msg_stream_write();
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(step ? "WM1\n" : "WM0\n");
++		}
++		ok &= step;
++#else
+ 		ok &= msg_stream_write();
++#endif
+ 		cap = (uint64_t)kMsgBlocks * kBlock;
+ 		head = msg_stream.written;
+ 		bootlog_h.msg_mode = 1;
+@@ -311,8 +481,26 @@ bootlog_writer(void *arg, wait_result_t result)
+ 
+ 		memset(bootlog_hdr_block, 0, sizeof(bootlog_hdr_block));
+ 		memcpy(bootlog_hdr_block, &bootlog_h, sizeof(bootlog_h));
++#if DEVELOPMENT
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark("WH+\n");
++		}
++		step = native_ufs_log_write(0, 1, bootlog_hdr_block);
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(step ? "WH1\n" : "WH0\n");
++			realme_neo7_ramoops_mark("WY+\n");
++		}
++		ok &= step;
++		step = native_ufs_log_sync();
++		if (neo7_first_round) {
++			realme_neo7_ramoops_mark(step ? "WY1\n" : "WY0\n");
++			neo7_first_round = false;
++		}
++		ok &= step;
++#else
+ 		ok &= native_ufs_log_write(0, 1, bootlog_hdr_block);
+ 		ok &= native_ufs_log_sync();
++#endif
+ #if DEVELOPMENT || DEBUG
+ 		if (bootlog_rounds == 1) {
+ 			realme_neo7_ramoops_mark(ok ? "U1 flush-ok\n" : "U1 flush-fail\n");
+@@ -338,15 +526,28 @@ realme_neo7_bootlog_start(void)
+ {
+ 	thread_t thread = NULL;
+ 	if (bootlog_started) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("WTd\n");
++#endif
+ 		return;
+ 	}
+ 	bootlog_started = 1;
+ 	if (!&native_ufs_log_open || !&native_ufs_log_write ||
+ 	    !&native_ufs_log_sync) {
++#if DEVELOPMENT
++		realme_neo7_ramoops_mark("WT?\n");
++#endif
+ 		return;
+ 	}
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("WT+\n");
++	kern_return_t kr = kernel_thread_start_priority(bootlog_writer, NULL, BASEPRI_KERNEL, &thread);
++	realme_neo7_result('W', kr);
++	if (kr == KERN_SUCCESS) {
++#else
+ 	if (kernel_thread_start_priority(bootlog_writer, NULL, BASEPRI_KERNEL,
+ 	    &thread) == KERN_SUCCESS) {
++#endif
+ 		thread_deallocate(thread);
+ 	}
+ }
+diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
+index e9a3f1850c5c044a8c2296481798a4f33db7222e..729ada5c808dc1ef445bf5946850b475463de452 100644
+--- a/osfmk/kern/realme_neo7_ramoops.c
++++ b/osfmk/kern/realme_neo7_ramoops.c
+@@ -100,6 +100,17 @@ realme_neo7_ramoops_putc(char c)
+ 	ramoops_char(c);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++/* Bypass the console. Each marker ends in a newline to publish the ring. */
++void
++realme_neo7_ramoops_mark(const char *text)
++{
++	while (*text != '\0') {
++		realme_neo7_ramoops_putc(*text++);
++	}
++}
++#endif
++
+ void
+ realme_neo7_ramoops_init(void)
+ {
+diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
+index cea0d610600680ccf2dd29382b398ee4a42fffd2..c843f47b2a777c185cf89c29a9942638054ec00b 100644
+--- a/osfmk/kern/realme_neo7_ramoops.h
++++ b/osfmk/kern/realme_neo7_ramoops.h
+@@ -5,6 +5,84 @@
+  * Mirror the XNU console into the pmsg DBGC ring that UEFI already uses, so a
+  * reboot can read XNU and UEFI text without touching the Android console zone.
+  */
++#include <stdbool.h>
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
+ void realme_neo7_ramoops_init(void);
+ void realme_neo7_ramoops_putc(char c);
++#if DEVELOPMENT || DEBUG
++void realme_neo7_ramoops_mark(const char *text);
++#if DEVELOPMENT
++void realme_neo7_bootlog_platform(bool ready);
++void realme_neo7_lm_phase(const char *pending, const char *entered);
++#define NEO7_LM_PHASE(id) realme_neo7_lm_phase("Z" id "0\n", "Z" id "1\n")
++/* Preserve all 32 return bits, with no formatting through the console. */
++static inline void
++realme_neo7_result(char source, int result)
++{
++	char text[] = "GR:00000000\n";
++	unsigned int value = (unsigned int)result;
++	text[0] = source;
++	for (int i = 10; i >= 3; --i, value >>= 4) {
++		text[i] = "0123456789abcdef"[value & 15];
++	}
++	realme_neo7_ramoops_mark(text);
++}
++static inline void
++realme_neo7_yr_value(int kind, char field, int value)
++{
++	char line[] = "Y00:00000000\n";
++	line[1] = (char)('0' + kind);
++	line[2] = field;
++	for (int i = 11; i >= 4; --i) {
++		line[i] = "0123456789abcdef"[(unsigned int)value & 15];
++		value = (int)((unsigned int)value >> 4);
++	}
++	realme_neo7_ramoops_mark(line);
++}
++#endif
++void realme_neo7_trace_image4_random(bool enable);
++bool realme_neo7_is_image4_start_thread(void);
++
++/* Only AppleImage4's synchronous start thread. Cleanup runs after the
++ * return expression, including on early exits. Never format or allocate here. */
++static inline const char *
++realme_neo7_image4_enter(const char *entry, const char *leave)
++{
++	if (!realme_neo7_is_image4_start_thread()) {
++		return NULL;
++	}
++	realme_neo7_ramoops_mark(entry);
++	return leave;
++}
++
++static inline void
++realme_neo7_image4_leave(const char **leave)
++{
++	if (*leave != NULL) {
++		realme_neo7_ramoops_mark(*leave);
++	}
++}
++
++#define REALME_NEO7_IMAGE4_SCOPE(tag) \
++	const char *realmeImage4Exit __attribute__((cleanup(realme_neo7_image4_leave))) = \
++	    realme_neo7_image4_enter(tag "+\n", tag "-\n")
++/* Reuse the enclosing scope's thread filter, including sampled scopes. */
++#define REALME_NEO7_IMAGE4_STEP(tag) do { \
++	if (realmeImage4Exit != NULL) { \
++		realme_neo7_ramoops_mark(tag "\n"); \
++	} \
++} while (0)
++#else
++#define REALME_NEO7_IMAGE4_SCOPE(tag) ((void)0)
++#define REALME_NEO7_IMAGE4_STEP(tag) ((void)0)
++#endif
++
++#ifdef __cplusplus
++}
++#endif
+ #endif
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+index c6b19bb694b90f918a4907d26c634d3f34f77fd7..ca3420d1c37366a119ede7cc0a177ee9bb133a5f 100644
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -84,6 +84,9 @@
+ #include <kern/coalition.h>
+ #include <kern/cpu_number.h>
+ #include <kern/ledger.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <kern/machine.h>
+ #include <kern/processor.h>
+ #include <kern/restartable.h>
+@@ -760,6 +763,9 @@ kernel_bootstrap_thread(void)
+ 	clock_service_create();
+ 	boot_progress_start();
+ 	realme_neo7_bootlog_start();
++#if DEVELOPMENT
++	NEO7_LM_PHASE("w");
++#endif
+ 
+ 	/*
+ 	 *	Create the device service.
+@@ -814,31 +820,92 @@ kernel_bootstrap_thread(void)
+ 	 * Past this point, kernel subsystems that expect to operate with
+ 	 * interrupts or preemption enabled may begin enforcement.
+ 	 */
++#if DEVELOPMENT
++	NEO7_LM_PHASE("b");
++#endif
+ 	kernel_startup_initialize_upto(STARTUP_SUB_EARLY_BOOT);
++#if DEVELOPMENT
++	NEO7_LM_PHASE("e");
++#endif
+ 
+ #if SCHED_HYGIENE_DEBUG
+ 	// Reset interrupts masked timeout before we enable interrupts
+ 	ml_spin_debug_clear_self();
++#endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("s");
++	realme_neo7_ramoops_mark(ml_get_interrupts_enabled() ? "Ti1\n" : "Ti0\n");
+ #endif
+ 	(void) spllo();         /* Allow interruptions */
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark(ml_get_interrupts_enabled() ? "To1\n" : "To0\n");
++	NEO7_LM_PHASE("S");
++#endif
+ 
+ 	/*
+ 	 * This will start displaying progress to the user, start as early as possible
+ 	 */
++#if DEVELOPMENT
++	NEO7_LM_PHASE("i");
++#endif
+ 	initialize_screen(NULL, kPEAcquireScreen);
++#if DEVELOPMENT
++	NEO7_LM_PHASE("I");
++#endif
+ 
+ 	/*
+ 	 *	Initialize the shared region module.
+ 	 */
++#if DEVELOPMENT
++#if defined(__arm64__)
++	/* Sample the executing core, not the loader's requested affinity. */
++	uint64_t mpidr;
++	char entry[] = "P1+ mpidr=................\n";
++	__asm__ volatile ("mrs %0, MPIDR_EL1" : "=r" (mpidr));
++	for (unsigned int i = 0; i < 16; i++, mpidr >>= 4) {
++		entry[sizeof(entry) - 3 - i] = "0123456789abcdef"[mpidr & 15];
++	}
++	realme_neo7_ramoops_mark(entry);
++#else
++	realme_neo7_ramoops_mark("P1+\n");
++#endif
++#endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("P");
++#endif
+ 	vm_commpage_init();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("P1 data-\n");
++#endif
+ 	vm_commpage_text_init();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("P1 text-\n");
++#endif
+ 
+ #if CONFIG_MACF
+ 	kernel_bootstrap_log("mac_policy_initmach");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("P1 M>\n");
++#endif
+ 	mac_policy_initmach();
++#if DEVELOPMENT || DEBUG
++	realme_neo7_ramoops_mark("M-\n");
++#endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("M");
++#endif
+ #if CONFIG_VNGUARD
+ 	kernel_bootstrap_log("vnguard_policy_init");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Gv+\n");
++#endif
+ 	vnguard_policy_init();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Gv-\n");
++#endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("V");
++#endif
+ #endif
+ #endif
+ 
+@@ -867,6 +934,9 @@ kernel_bootstrap_thread(void)
+ 	csm_initialize_provisioning_profiles();
+ #endif
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jb-\n");
++#endif
+ 	kernel_bootstrap_log("trust_cache_init");
+ 
+ 	/* Initialize the runtime for the trust cache interface */
+@@ -875,7 +945,13 @@ kernel_bootstrap_thread(void)
+ 	/* Load the static and engineering trust caches */
+ 	load_static_trust_cache();
+ 
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Ju+\n");
++#endif
+ 	kernel_startup_initialize_upto(STARTUP_SUB_LOCKDOWN);
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Ju-\n");
++#endif
+ 
+ 	/*
+ 	 * Get rid of segments used to bootstrap kext loading. This removes
+@@ -884,7 +960,13 @@ kernel_bootstrap_thread(void)
+ 	 * the static KVA mappings used for the jettisoned bootstrap segments.
+ 	 */
+ 	kernel_bootstrap_log("OSKextRemoveKextBootstrap");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jk+\n");
++#endif
+ 	OSKextRemoveKextBootstrap();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jk-\n");
++#endif
+ 
+ #if SOCKETS
+ 	/*
+@@ -895,7 +977,19 @@ kernel_bootstrap_thread(void)
+ 
+ 	/* No changes to kernel text and rodata beyond this point. */
+ 	kernel_bootstrap_log("machine_lockdown");
++#if DEVELOPMENT
++	NEO7_LM_PHASE("K");
++#endif
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("JL+\n");
++#endif
+ 	machine_lockdown();
++#if DEVELOPMENT || DEBUG
++	realme_neo7_ramoops_mark("L-\n");
++#endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("L");
++#endif
+ 
+ 	/*
+ 	 * The software IOAESAccelerator provider must exist before AppleImage4
+@@ -912,6 +1006,9 @@ kernel_bootstrap_thread(void)
+ 		}
+ 	}
+ #endif
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Ja-\n");
++#endif
+ 
+ #ifdef CONFIG_XNUPOST
+ 	kern_return_t result = kernel_list_tests();
+@@ -924,7 +1021,16 @@ kernel_bootstrap_thread(void)
+ 
+ #ifdef  IOKIT
+ 	kernel_bootstrap_log("PE_lockdown_iokit");
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Je+\n");
++#endif
+ 	PE_lockdown_iokit();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Je-\n");
++#endif
++#if DEVELOPMENT
++	NEO7_LM_PHASE("J");
++#endif
+ #endif
+ 	/*
+ 	 * max_cpus must be nailed down by the time PE_lockdown_iokit() finishes,
+diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
+index 310719ae79daeef56e49aea8a0acd5965b841514..8a02d24c3f5b3a95958f68510328fe5be0b80ed5 100644
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -42,6 +42,11 @@
+ #include <corecrypto/cckprng.h>
+ #include <corecrypto/ccsha2.h>
+ #include <corecrypto/cchmac.h>
++#if DEVELOPMENT || DEBUG
++#include <kern/realme_neo7_ramoops.h>
++#include <kern/thread.h>
++#include <os/atomic.h>
++#endif
+ 
+ static struct cckprng_ctx *prng_ctx;
+ 
+@@ -366,12 +371,46 @@ random_cpu_init(int cpu)
+ 	prng_funcs.initgen(prng_ctx, cpu);
+ }
+ 
++#if DEVELOPMENT || DEBUG
++/* Only compare identities while AppleImage4's synchronous start is live. */
++static thread_t image4_start_thread;
++
++void
++realme_neo7_trace_image4_random(bool enable)
++{
++	os_atomic_store(&image4_start_thread, enable ? current_thread() : THREAD_NULL, relaxed);
++}
++
++bool
++realme_neo7_is_image4_start_thread(void)
++{
++	thread_t start_thread = os_atomic_load(&image4_start_thread, relaxed);
++	return __improbable(start_thread != THREAD_NULL) && start_thread == current_thread();
++}
++#endif
++
+ /* export good random numbers to the rest of the kernel */
+ __mockable void
+ read_random(void * buffer, u_int numbytes)
+ {
++#if DEVELOPMENT || DEBUG
++	const bool trace = realme_neo7_is_image4_start_thread();
++	if (trace) {
++		realme_neo7_ramoops_mark("R+\n");
++	}
++#endif
+ 	prng_funcs.refresh(prng_ctx);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("Rf\n");
++	}
++#endif
+ 	read_random_generate(buffer, numbytes);
++#if DEVELOPMENT || DEBUG
++	if (trace) {
++		realme_neo7_ramoops_mark("R-\n");
++	}
++#endif
+ }
+ 
+ static void
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 8d73bf247c0d591e5b6a0cf2ff485afd464dce22..fb1b18cf9e22e59d46ea4cddaee8d7f95d5479fb 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -16,6 +16,9 @@
+ #include <pexpert/pe_images.h>
+ #include <kern/sched_prim.h>
+ #include <kern/socd_client.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <machine/atomic.h>
+ #include <machine/machine_routines.h>
+ #include <arm/caches_internal.h>
+@@ -432,8 +435,17 @@ PE_lockdown_iokit(void)
+ 	 * against a kernel which has not yet enabled the full set of available
+ 	 * hardware protections.
+ 	 */
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jz+\n");
++#endif
+ 	zalloc_iokit_lockdown();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jm+\n");
++#endif
+ 	StartIOKitMatching();
++#if DEVELOPMENT
++	realme_neo7_ramoops_mark("Jm-\n");
++#endif
+ }
+ 
+ void
+diff --git a/security/mac_base.c b/security/mac_base.c
+index 9f90247f7790e0db358f6e5d64ba13e6a163334c..1989a3833b21ab1b26c1a21ab57971667e8d391e 100644
+--- a/security/mac_base.c
++++ b/security/mac_base.c
+@@ -100,6 +100,9 @@
+ #if CONFIG_MACF
+ #include <security/mac.h>
+ #include <security/mac_policy.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <security/mac_framework.h>
+ #include <security/mac_internal.h>
+ #include <security/mac_mach_internal.h>
+@@ -425,6 +428,9 @@ mac_policy_addto_labellist(mac_policy_handle_t handle, int static_entry)
+ 	struct mac_label_listeners_t mlls = SLIST_HEAD_INITIALIZER(mlls);
+ 
+ 	mpc = mac_get_mpc(handle);
++#if DEVELOPMENT
++	const bool vg = strcmp(mpc->mpc_name, "vnguard") == 0;
++#endif
+ 
+ 	if (mpc->mpc_labelnames == NULL) {
+ 		return;
+@@ -446,15 +452,45 @@ mac_policy_addto_labellist(mac_policy_handle_t handle, int static_entry)
+ 	 * give up the lock, or allocate with the lock held.
+ 	 */
+ 	for (uint32_t idx = 0; idx < mpc->mpc_labelname_count; idx++) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Ge+\n");
++		}
++#endif
+ 		mle = kalloc_type(struct mac_label_element, Z_WAITOK_ZERO_NOFAIL);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark(mle ? "Ge1\n" : "Ge0\n");
++		}
++#endif
+ 		SLIST_INSERT_HEAD(&mles, mle, mle_list);
+ 
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gn+\n");
++		}
++#endif
+ 		mll = kalloc_type(struct mac_label_listener, Z_WAITOK);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark(mll ? "Gn1\n" : "Gn0\n");
++		}
++#endif
+ 		SLIST_INSERT_HEAD(&mlls, mll, mll_list);
+ 	}
+ 
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gg+\n");
++		}
++#endif
+ 		mac_policy_grab_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gg-\n");
++		}
++#endif
+ 	}
+ 	for (uint32_t idx = 0; idx < mpc->mpc_labelname_count; idx++) {
+ 		if (*(name = mpc->mpc_labelnames[idx]) == '?') {
+@@ -498,7 +534,17 @@ mac_policy_addto_labellist(mac_policy_handle_t handle, int static_entry)
+ 		SLIST_INSERT_HEAD(&mle->mle_listeners, mll, mll_list);
+ 	}
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gx+\n");
++		}
++#endif
+ 		mac_policy_release_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gx-\n");
++		}
++#endif
+ 	}
+ 
+ 	SLIST_FOREACH_SAFE(mle, &mles, mle_list, mle_tmp) {
+@@ -622,6 +668,9 @@ mac_policy_register(struct mac_policy_conf *mpc, mac_policy_handle_t *handlep,
+ 		panic("policy's name is not set");
+ 	}
+ 
++#if DEVELOPMENT
++	const bool vg = strcmp(mpc->mpc_name, "vnguard") == 0;
++#endif
+ 	if (mpc->mpc_fullname == NULL) {
+ 		panic("policy's full name is not set");
+ 	}
+@@ -642,7 +691,17 @@ mac_policy_register(struct mac_policy_conf *mpc, mac_policy_handle_t *handlep,
+ 			    mpc->mpc_name);
+ 			return EPERM;
+ 		}
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gi+\n");
++		}
++#endif
+ 		mac_policy_grab_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gi-\n");
++		}
++#endif
+ 	}
+ 
+ 	if (mac_policy_list.numloaded >= mac_policy_list.max) {
+@@ -744,32 +803,133 @@ mac_policy_register(struct mac_policy_conf *mpc, mac_policy_handle_t *handlep,
+ 	mac_policy_list.numloaded++;
+ 
+ 	/* Per-policy initialization. */
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Y1+\n");
++	}
++#endif
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++	const int yrPrint1 =
++#endif
+ 	printf("calling mpo_policy_init for %s\n", mpc->mpc_name);
++#if DEVELOPMENT
++	if (vg) {
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++		realme_neo7_yr_value(1, 'r', yrPrint1);
++#endif
++		realme_neo7_ramoops_mark("Y1-\n");
++	}
++#endif
+ 	if (mpc->mpc_ops->mpo_policy_init != NULL) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gc1\n");
++		}
++#endif
+ 		(*(mpc->mpc_ops->mpo_policy_init))(mpc);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Yi-\n");
++		}
++	} else if (vg) {
++		realme_neo7_ramoops_mark("Yi0\n");
++#endif
+ 	}
+ 
+ 	if (mac_late && mpc->mpc_ops->mpo_policy_initbsd != NULL) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gc2\n");
++		}
++#endif
+ 		printf("calling mpo_policy_initbsd for %s\n", mpc->mpc_name);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Yb+\n");
++		}
++#endif
+ 		(*(mpc->mpc_ops->mpo_policy_initbsd))(mpc);
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Yb-\n");
++		}
++	} else if (vg) {
++		realme_neo7_ramoops_mark("Yb0\n");
++#endif
+ 	}
+ 
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gf+\n");
++	}
++#endif
+ 	mac_policy_updateflags();
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gf-\n");
++	}
++#endif
+ 
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gu+\n");
++		}
++#endif
+ 		mac_policy_release_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("Gu-\n");
++		}
++#endif
+ 	}
+ 
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gb+\n");
++	}
++#endif
+ 	mac_policy_addto_labellist(*handlep, static_entry);
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Gb-\n");
++	}
++#endif
+ 
++#if DEVELOPMENT
++	if (vg) {
++		realme_neo7_ramoops_mark("Y2+\n");
++	}
++#endif
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++	const int yrPrint2 =
++#endif
+ 	printf("Security policy loaded: %s (%s)\n", mpc->mpc_fullname,
+ 	    mpc->mpc_name);
++#if DEVELOPMENT
++	if (vg) {
++#if DEVELOPMENT && !CONFIG_NO_PRINTF_STRINGS
++		realme_neo7_yr_value(2, 'r', yrPrint2);
++#endif
++		realme_neo7_ramoops_mark("Y2-\n");
++	}
++#endif
+ 
+ 	return 0;
+ 
+ out:
+ 	if (mac_late) {
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("G!+\n");
++		}
++#endif
+ 		mac_policy_release_exclusive();
++#if DEVELOPMENT
++		if (vg) {
++			realme_neo7_ramoops_mark("G!-\n");
++		}
++#endif
+ 	}
+ 
+ 	return error;

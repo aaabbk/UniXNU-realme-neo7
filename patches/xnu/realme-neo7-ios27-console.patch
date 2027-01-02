@@ -1,0 +1,1281 @@
+diff --git a/osfmk/conf/files b/osfmk/conf/files
+index b63635eb4dcff16b6e0ce28d26a8e7ea92e63eaf..6042b48d7450b92dbf533cc27664ad55d17afb11 100644
+--- a/osfmk/conf/files
++++ b/osfmk/conf/files
+@@ -368,6 +368,7 @@ osfmk/console/serial_general.c	standard
+ osfmk/console/serial_console.c	optional	serial_console
+ osfmk/console/video_scroll.c	optional	video_console
+ osfmk/console/video_console.c	optional	video_console
++osfmk/console/yukino_console.c	optional	video_console
+ 
+ osfmk/kern/telemetry.c			optional config_telemetry
+ osfmk/kern/trap_telemetry.c		optional config_telemetry
+diff --git a/osfmk/console/Makefile b/osfmk/console/Makefile
+index 59e0027f720205749b1db3840774dc4199b0d18d..05e1a2c82f0e28159fff65892a548e0ff062e205 100644
+--- a/osfmk/console/Makefile
++++ b/osfmk/console/Makefile
+@@ -10,7 +10,8 @@ DATAFILES =
+ 
+ PRIVATE_DATAFILES = \
+ 	video_console.h \
+-	serial_protos.h
++	serial_protos.h \
++	yukino_console.h
+ 
+ INSTALL_SF_MI_LCL_LIST = ${PRIVATE_DATAFILES}
+ 
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index 46553e842572bc402fe781478db7eb5ebff014b5..bbf70eb0b559545cac67d29f507756b54aad275f 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -42,6 +42,7 @@
+ #include <vm/vm_kern_xnu.h>
+ #include <vm/vm_map.h>
+ #include <console/video_console.h>
++#include <console/yukino_console.h>
+ #include <console/serial_protos.h>
+ #include <kern/startup.h>
+ #include <kern/thread.h>
+@@ -630,6 +631,7 @@ void
+ console_write_char(char c)
+ {
+ 	console_write(&c, 1);
++	yukino_console_pet();
+ }
+ 
+ /**
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index 15b59643ff6b28fea964c37a494e1a6db7b5fe3f..a78507c20916460ccdac0d9cfdf5cbc4ed8046fc 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -90,6 +90,7 @@
+  */
+ 
+ #include <console/video_console.h>
++#include <console/yukino_console.h>
+ #include <console/serial_protos.h>
+ 
+ #include <kern/kern_types.h>
+@@ -105,6 +106,26 @@
+ #include <sys/kdebug.h>
+ 
+ #include "iso_font.c"
++static unsigned vc_char_width = 12;
++static unsigned vc_char_height = 24;
++#define VC_CHAR_WIDTH vc_char_width
++#define VC_CHAR_HEIGHT vc_char_height
++/*
++ * The boot console is enabled from arm_init(), long before vm_init(), so
++ * kalloc_data() cannot provide the glyph grid: gc_enable() leaves
++ * gc_buffer_size at zero and gc_paint_char() then refuses every cell, which
++ * means the kernel can never put a single character on the panel. Give the
++ * early console a BSS grid instead. It is never passed to kfree_data().
++ */
++#define YUKINO_EARLY_VC_COLUMNS 128
++#define YUKINO_EARLY_VC_ROWS    128
++static unsigned char yukino_early_attributes[YUKINO_EARLY_VC_COLUMNS * YUKINO_EARLY_VC_ROWS];
++static unsigned char yukino_early_characters[YUKINO_EARLY_VC_COLUMNS * YUKINO_EARLY_VC_ROWS];
++static unsigned char yukino_early_colorcodes[YUKINO_EARLY_VC_COLUMNS * YUKINO_EARLY_VC_ROWS];
++static unsigned char yukino_early_tab_stops[YUKINO_EARLY_VC_COLUMNS];
++static boolean_t gc_buffers_static = FALSE;
++static boolean_t gc_graphics_boot = FALSE;
++static boolean_t gc_desire_text   = FALSE;
+ #if defined(XNU_TARGET_OS_OSX)
+ #include "progress_meter_data.c"
+ #endif
+@@ -377,12 +398,16 @@ gc_enable( boolean_t enable )
+ 		gc_buffer_rows       = 0;
+ 		gc_buffer_size       = 0;
+ 
++		boolean_t was_static = gc_buffers_static;
++		gc_buffers_static = FALSE;
+ 		VCPUTC_LOCK_UNLOCK();
+ 
+-		kfree_data(buffer_attributes, buffer_size);
+-		kfree_data(buffer_characters, buffer_size);
+-		kfree_data(buffer_colorcodes, buffer_size);
+-		kfree_data(buffer_tab_stops, buffer_columns);
++		if (!was_static) {
++			kfree_data(buffer_attributes, buffer_size);
++			kfree_data(buffer_characters, buffer_size);
++			kfree_data(buffer_colorcodes, buffer_size);
++			kfree_data(buffer_tab_stops, buffer_columns);
++		}
+ 	} else {
+ 		VCPUTC_LOCK_UNLOCK();
+ 	}
+@@ -423,6 +448,33 @@ gc_enable( boolean_t enable )
+ 				}
+ 			}
+ 		}
++		else if (!gc_buffers_static) {
++			/*
++			 * First enable happens before the VM exists. Use the BSS grid so
++			 * the empty console still has cells to paint into; a later enable
++			 * with the VM up keeps it rather than reallocating.
++			 */
++			buffer_columns = vinfo.v_columns;
++			buffer_rows    = vinfo.v_rows;
++			if (buffer_columns > YUKINO_EARLY_VC_COLUMNS) {
++				buffer_columns = YUKINO_EARLY_VC_COLUMNS;
++			}
++			if (buffer_rows > YUKINO_EARLY_VC_ROWS) {
++				buffer_rows = YUKINO_EARLY_VC_ROWS;
++			}
++			buffer_size = buffer_columns * buffer_rows;
++			if (buffer_size) {
++				buffer_attributes = yukino_early_attributes;
++				buffer_characters = yukino_early_characters;
++				buffer_colorcodes = yukino_early_colorcodes;
++				buffer_tab_stops  = yukino_early_tab_stops;
++				memset( buffer_attributes, ATTR_NONE, buffer_size );
++				memset( buffer_characters, ' ', buffer_size );
++				memset( buffer_colorcodes, COLOR_CODE_SET( 0, COLOR_FOREGROUND, TRUE ), buffer_size );
++				memset( buffer_tab_stops, 0, buffer_columns );
++				gc_buffers_static = TRUE;
++			}
++		}
+ 
+ 		VCPUTC_LOCK_LOCK();
+ 
+@@ -444,6 +496,9 @@ gc_enable( boolean_t enable )
+ 		gc_ops.enable(TRUE);
+ 		gc_enabled           = TRUE;
+ 		disableConsoleOutput = FALSE;
++		/* First acquire can submit before any text reaches the console. */
++		yukino_console_prepare_wdt();
++		(void)yukino_console_present();
+ 	}
+ }
+ 
+@@ -1232,12 +1287,19 @@ void
+ vcputc_options(char c, __unused bool poll)
+ {
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
++	if (gc_graphics_boot && !gc_desire_text && !panic_active()) {
++		return;
++	}
+ 	if (gc_initialized && gc_enabled) {
+ 		VCPUTC_LOCK_LOCK();
+ 		if (gc_enabled) {
+ 			gc_hide_cursor(gc_x, gc_y);
+ 			gc_putchar(c);
+ 			gc_show_cursor(gc_x, gc_y);
++			/* RE6022L1: YUKINO_VC_PUSH_EACH_LINE=1, while still serialized. */
++			if (c == '\n') {
++				(void)yukino_console_present();
++			}
+ 		}
+ #if SCHED_HYGIENE_DEBUG
+ 		abandon_preemption_disable_measurement();
+@@ -1293,7 +1355,7 @@ static uint32_t vc_rendered_font_size = 0;
+ static int vc_rendered_char_size = 0;
+ 
+ #define REN_MAX_DEPTH   32
+-static unsigned char vc_rendered_char[ISO_CHAR_HEIGHT * ((REN_MAX_DEPTH / 8) * ISO_CHAR_WIDTH)];
++static unsigned char vc_rendered_char[32 * ((REN_MAX_DEPTH / 8) * 16)];
+ 
+ #if defined(XNU_TARGET_OS_OSX)
+ #define CONFIG_VC_PROGRESS_METER_SUPPORT        1
+@@ -1338,7 +1400,7 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowscanbytes >> 2;
+ 	rowlongs = vinfo.v_rowbytes >> 2;
+ 
+@@ -1386,30 +1448,27 @@ vc_render_char(unsigned char ch, unsigned char *renderptr, short newdepth)
+ 		uint32_t  *longptr;
+ 	} current;      /* current place in rendered font, multiple types. */
+ 	unsigned char *theChar; /* current char in iso_font */
+-	int line;
++	unsigned int line;
+ 
+ 	current.charptr = renderptr;
+ 	theChar = iso_font + (ch * ISO_CHAR_HEIGHT);
+-
+-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
+-		unsigned char mask = 1;
+-		do {
++	for (line = 0; line < VC_CHAR_HEIGHT; line++) {
++		unsigned char bits = theChar[line * ISO_CHAR_HEIGHT / VC_CHAR_HEIGHT];
++		for (unsigned column = 0; column < VC_CHAR_WIDTH; column++) {
++			unsigned char mask = (unsigned char)(1U << (column * ISO_CHAR_WIDTH / VC_CHAR_WIDTH));
+ 			switch (newdepth) {
+ 			case 8:
+-				*current.charptr++ = (*theChar & mask) ? 0xFF : 0;
++				*current.charptr++ = (bits & mask) ? 0xFF : 0;
+ 				break;
+ 			case 16:
+-				*current.shortptr++ = (*theChar & mask) ? 0xFFFF : 0;
++				*current.shortptr++ = (bits & mask) ? 0xFFFF : 0;
+ 				break;
+-
+ 			case 30:
+ 			case 32:
+-				*current.longptr++ = (*theChar & mask) ? 0xFFFFFFFF : 0;
++				*current.longptr++ = (bits & mask) ? 0xFFFFFFFF : 0;
+ 				break;
+ 			}
+-			mask <<= 1;
+-		} while (mask); /* while the single bit drops to the right */
+-		theChar++;
++		}
+ 	}
+ }
+ 
+@@ -1428,14 +1487,14 @@ vc_paint_char_8(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 		theChar = (uint32_t*)(vc_rendered_char);
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH));
++	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++	    (xx * VC_CHAR_WIDTH));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attr? FLY !*/
++		for (i = 0; i < (int)VC_CHAR_HEIGHT; i++) {         /* No attr? FLY !*/
+ 			uint32_t *store = where;
+ 			int x;
+-			for (x = 0; x < 2; x++) {
++			for (x = 0; x < (int)VC_CHAR_WIDTH / 4; x++) {
+ 				uint32_t val = *theChar++;
+ 				val = (vc_color_back & ~val) | (vc_color_fore & val);
+ 				*store++ = val;
+@@ -1444,10 +1503,10 @@ vc_paint_char_8(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 			where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little slower */
++		for (i = 0; i < (int)VC_CHAR_HEIGHT; i++) { /* a little slower */
+ 			uint32_t *store = where, lastpixel = 0;
+ 			int x;
+-			for (x = 0; x < 2; x++) {
++			for (x = 0; x < (int)VC_CHAR_WIDTH / 4; x++) {
+ 				uint32_t val = *theChar++, save = val;
+ 				if (attrs & ATTR_BOLD) { /* bold support */
+ 					if (lastpixel && !(save & 0xFF000000)) {
+@@ -1466,7 +1525,7 @@ vc_paint_char_8(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if (attrs & ATTR_UNDER && i == (int)VC_CHAR_HEIGHT - 1) {
+ 					val = ~val;
+ 				}
+ 
+@@ -1496,14 +1555,14 @@ vc_paint_char_16(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 		theChar = (uint32_t*)(vc_rendered_char);
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH * 2));
++	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++	    (xx * VC_CHAR_WIDTH * 2));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
++		for (i = 0; i < (int)VC_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
+ 			uint32_t *store = where;
+ 			int x;
+-			for (x = 0; x < 4; x++) {
++			for (x = 0; x < (int)VC_CHAR_WIDTH / 2; x++) {
+ 				uint32_t val = *theChar++;
+ 				val = (vc_color_back & ~val) | (vc_color_fore & val);
+ 				*store++ = val;
+@@ -1512,10 +1571,10 @@ vc_paint_char_16(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 			where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little bit slower */
++		for (i = 0; i < (int)VC_CHAR_HEIGHT; i++) { /* a little bit slower */
+ 			uint32_t *store = where, lastpixel = 0;
+ 			int x;
+-			for (x = 0; x < 4; x++) {
++			for (x = 0; x < (int)VC_CHAR_WIDTH / 2; x++) {
+ 				uint32_t val = *theChar++, save = val;
+ 				if (attrs & ATTR_BOLD) { /* bold support */
+ 					if (save == 0xFFFF0000) {
+@@ -1527,7 +1586,7 @@ vc_paint_char_16(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if (attrs & ATTR_UNDER && i == (int)VC_CHAR_HEIGHT - 1) {
+ 					val = ~val;
+ 				}
+ 
+@@ -1566,14 +1625,14 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 		theCharPrevious = NULL;
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH * 4));
++	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++	    (xx * VC_CHAR_WIDTH * 4));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
++		for (i = 0; i < (int)VC_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
+ 			uint32_t *store = where;
+ 			int x;
+-			for (x = 0; x < 8; x++) {
++			for (x = 0; x < (int)VC_CHAR_WIDTH; x++) {
+ 				uint32_t val = *theChar++;
+ 				if (theCharPrevious == NULL || val != *theCharPrevious++) {
+ 					val = (vc_color_back & ~val) | (vc_color_fore & val);
+@@ -1586,10 +1645,10 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 			where = (uint32_t *)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little slower */
++		for (i = 0; i < (int)VC_CHAR_HEIGHT; i++) { /* a little slower */
+ 			uint32_t *store = where, lastpixel = 0;
+ 			int x;
+-			for (x = 0; x < 8; x++) {
++			for (x = 0; x < (int)VC_CHAR_WIDTH; x++) {
+ 				uint32_t val = *theChar++, save = val;
+ 				if (attrs & ATTR_BOLD) { /* bold support */
+ 					if (lastpixel && !save) {
+@@ -1599,7 +1658,7 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if (attrs & ATTR_UNDER && i == (int)VC_CHAR_HEIGHT - 1) {
+ 					val = ~val;
+ 				}
+ 
+@@ -1669,7 +1728,7 @@ vc_render_font(short newdepth)
+ 	kfree_data(rendered_font, rendered_font_size);
+ 
+ 	if (newdepth) {
+-		rendered_char_size = ISO_CHAR_HEIGHT * (((newdepth + 7) / 8) * ISO_CHAR_WIDTH);
++		rendered_char_size = VC_CHAR_HEIGHT * (((newdepth + 7) / 8) * VC_CHAR_WIDTH);
+ 		rendered_font_size = (ISO_CHAR_MAX - ISO_CHAR_MIN + 1) * rendered_char_size;
+ 		rendered_font = kalloc_data(rendered_font_size, Z_WAITOK);
+ 	}
+@@ -1703,28 +1762,29 @@ static void
+ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ {
+ 	uint32_t *where;
+-	int line, col;
++	unsigned int line, col;
+ 
+ 	if (!vinfo.v_depth) {
+ 		return;
+ 	}
+ 
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
+-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++	    (xx * VC_CHAR_WIDTH * ((vinfo.v_depth + 7) / 8)));
++	for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 		switch (vinfo.v_depth) {
+ 		case 8:
+-			where[0] = ~where[0];
+-			where[1] = ~where[1];
++			for (col = 0; col < VC_CHAR_WIDTH / 4; col++) {
++				where[col] = ~where[col];
++			}
+ 			break;
+ 		case 16:
+-			for (col = 0; col < 4; col++) {
++			for (col = 0; col < VC_CHAR_WIDTH / 2; col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+ 		case 32:
+-			for (col = 0; col < 8; col++) {
++			for (col = 0; col < VC_CHAR_WIDTH; col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+@@ -1742,7 +1802,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1753,7 +1813,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -1776,7 +1836,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1786,7 +1846,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -2742,8 +2802,6 @@ vc_progress_task(__unused void *arg0, __unused void *arg)
+ #endif
+ 
+ static boolean_t gc_acquired      = FALSE;
+-static boolean_t gc_graphics_boot = FALSE;
+-static boolean_t gc_desire_text   = FALSE;
+ static boolean_t gc_paused_progress;
+ 
+ static vm_offset_t  lastVideoVirt    = 0;
+@@ -2784,8 +2842,14 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+-	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+-	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
++	/* Scale the native iso_font; retain vc's cursor, ANSI and scrolling. */
++	int height = 24;
++	(void)PE_parse_boot_argn("vc-font-height", &height, sizeof(height));
++	if (height != 16 && height != 24 && height != 32) height = 24;
++	vc_char_height = (unsigned)height;
++	vc_char_width = (unsigned)height / 2;
++	vinfo.v_rows = vinfo.v_height / VC_CHAR_HEIGHT;
++	vinfo.v_columns = vinfo.v_width / VC_CHAR_WIDTH;
+ 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
+ 	vc_uiscale = vinfo.v_scale;
+ 	if (vc_uiscale > kMaxProgressData) {
+@@ -2862,18 +2926,8 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 			gc_acquired = TRUE;
+ 		} else {
+ 			if (makeMapping) {
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
+-				/*
+-				 * Framebuffers would normally use VM_WIMG_RT, which
+-				 * io_map doesn't support.  However this buffer is set up
+-				 * by the bootloader and doesn't require D$ cleaning, so
+-				 * VM_WIMG_RT and VM_WIMG_WCOMB are functionally
+-				 * equivalent.
+-				 */
++				/* Inherited linear DRAM, not the DSI register mapping. */
+ 				unsigned int flags = VM_WIMG_WCOMB;
+-#else
+-				unsigned int flags = VM_WIMG_IO;
+-#endif
+ 				if (boot_vinfo->v_length != 0) {
+ 					newMapSize = (unsigned int) round_page(boot_vinfo->v_length);
+ 				} else {
+diff --git a/osfmk/console/yukino_console.c b/osfmk/console/yukino_console.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b07fee3397d7535fc1488a014fbeb6cb3d09391
+--- /dev/null
++++ b/osfmk/console/yukino_console.c
+@@ -0,0 +1,744 @@
++/* RE6022L1 XNU console. ios27-lk@3e9a3133: one inherited linear frame.
++ * The XNU VC owns its pixel mapping; this unit maps only validated devices.
++ * Register order matches the MT6989 command-mode path, not a panel reset.
++ */
++#include <stdint.h>
++#include <stddef.h>
++#include <pexpert/pexpert.h>
++#include <pexpert/device_tree.h>
++#include <machine/machine_routines.h>
++#include <console/yukino_console.h>
++#include <kern/realme_neo7_ramoops.h>
++
++#define MT6989_BANK_COUNT          7
++#define MT6989_BANK_SIZE           0x1000U
++#define MT6989_RESERVED_WINDOW_ID  6
++
++#define MT6989_PIXEL_XRGB8888      1
++#define MT6989_PIXEL_ARGB8888      2
++#define MT6989_PIXEL_XBGR8888      3
++#define MT6989_PIXEL_ABGR8888      4
++#define MT6989_PIXEL_RGB565        5
++#define MT6989_PIXEL_RGBA8888      6
++#define MT6989_PIXEL_BGRA8888      7
++
++#define MT6989_WDT_BASE            0x1c00b000ULL
++#define MT6989_WDT_SIZE            0x100U
++#define MT6989_WDT_RESTART         0x08U
++#define MT6989_WDT_KEY             0x1971U
++
++#define MT6989_FRAMEBUFFER_BASE    0xfd72f000ULL
++#define MT6989_FRAMEBUFFER_SIZE    0x28d0000ULL
++
++struct mt6989_fb {
++	uint64_t base;
++	uint64_t size;
++	uint32_t width;
++	uint32_t height;
++	uint32_t stride;
++	uint32_t format;
++};
++
++struct mt6989_range {
++	uint64_t base;
++	uint64_t size;
++};
++
++struct mt6989_view {
++	volatile uint32_t *ovl;
++	volatile uint32_t *dsi;
++	volatile uint32_t *mutex;
++	volatile uint32_t *ovl_mutex;
++	volatile uint32_t *side_mutex;
++	volatile uint32_t *side_ovl_mutex;
++	volatile uint32_t *side_ovl;
++};
++
++enum mt6989_refusal {
++	MT6989_DISPLAY_ACCEPTED,
++	MT6989_DISPLAY_OVL_OFF,
++	MT6989_DISPLAY_LAYERS,
++	MT6989_DISPLAY_EXT_LAYERS,
++	MT6989_DISPLAY_DSI_OFF,
++	MT6989_DISPLAY_DSI_MODE,
++	MT6989_DISPLAY_LAYOUT,
++	MT6989_DISPLAY_FORMAT,
++	MT6989_DISPLAY_BOUNDS,
++	MT6989_DISPLAY_MUTEX,
++	MT6989_DISPLAY_CHANGED,
++	MT6989_DISPLAY_BUSY,
++	MT6989_DISPLAY_START_MODE,
++	MT6989_DISPLAY_FRAME_UNCONFIRMED,
++};
++
++struct mt6989_scanout {
++	struct mt6989_view view;
++	struct mt6989_fb framebuffer;
++	struct mt6989_fb companion;
++	struct mt6989_fb canvas;
++	struct mt6989_range reservation;
++	uint32_t canvas_valid;
++	uint32_t companion_layer;
++	uint32_t raw[28];
++	uint32_t layer;
++	uint32_t mutex_id;
++	uint32_t irq_before;
++	uint32_t irq_after;
++	uint32_t side_active;
++	uint32_t mutex_mod[4][2];
++	uint32_t mutex_sof[4];
++	uint32_t mutex_cfg[4];
++	enum mt6989_refusal refusal;
++	int valid;
++};
++
++enum mt6989_present_flag {
++	MT6989_PRESENT_MUTEX         = 1,
++	MT6989_PRESENT_TRIGGER_MODE  = 2,
++	MT6989_PRESENT_STAGE2        = 4,
++	MT6989_PRESENT_REVALIDATE    = 8,
++	MT6989_PRESENT_ALL           = MT6989_PRESENT_MUTEX | MT6989_PRESENT_TRIGGER_MODE |
++	                             MT6989_PRESENT_STAGE2,
++};
++
++static struct mt6989_scanout scanout;
++static int ready, busy;
++static volatile uint32_t *wdt;
++
++static void
++mt6989_zero(void *p, size_t n)
++{
++	volatile unsigned char *b = (volatile unsigned char *)p;
++	while (n--) {
++		*b++ = 0;
++	}
++}
++
++static void
++mt6989_copy(void *dst, const void *src, size_t n)
++{
++	unsigned char *d = (unsigned char *)dst;
++	const unsigned char *s = (const unsigned char *)src;
++	while (n--) {
++		*d++ = *s++;
++	}
++}
++
++static uint32_t
++mt6989_read32(volatile uint32_t *base, uint32_t offset)
++{
++	return base[offset / 4];
++}
++
++static void
++mt6989_write32(volatile uint32_t *base, uint32_t offset, uint32_t value)
++{
++	base[offset / 4] = value;
++}
++
++static void
++mt6989_barrier(void)
++{
++#if defined(__aarch64__)
++	__asm__ volatile ("dsb sy" ::: "memory");
++#else
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++#endif
++}
++
++static int
++mt6989_refuse(struct mt6989_scanout *s, enum mt6989_refusal reason)
++{
++	if (s) {
++		s->refusal = reason;
++	}
++	return reason == MT6989_DISPLAY_BUSY ? -4 :
++	       reason == MT6989_DISPLAY_FRAME_UNCONFIRMED ? -5 : -3;
++}
++
++static int
++mt6989_range_contains(const struct mt6989_range *outer, const struct mt6989_range *inner)
++{
++	return outer && inner && outer->size && inner->size &&
++	       outer->size <= ~(uint64_t)0 - outer->base &&
++	       inner->size <= ~(uint64_t)0 - inner->base &&
++	       inner->base >= outer->base && inner->size <= outer->size &&
++	       inner->base - outer->base <= outer->size - inner->size;
++}
++
++static int
++mt6989_fb_validate(const struct mt6989_fb *fb)
++{
++	if (!fb || fb->format < MT6989_PIXEL_XRGB8888 || fb->format > MT6989_PIXEL_BGRA8888 ||
++	    !fb->base || !fb->size || fb->size > ~(uint64_t)0 - fb->base ||
++	    fb->width < 8 || fb->height < 16 || fb->width > 8192 || fb->height > 8192 ||
++	    fb->stride > 1024 * 1024 || fb->size > 256ULL * 1024 * 1024 ||
++	    fb->format == MT6989_PIXEL_RGB565 ||
++	    fb->stride < fb->width * 4U || (uint64_t)fb->stride * fb->height > fb->size) {
++		return -1;
++	}
++	return 0;
++}
++
++static enum mt6989_refusal
++mt6989_capture_plane(volatile uint32_t *ovl, const struct mt6989_range *reserved,
++    uint32_t *r, struct mt6989_fb *framebuffer, uint32_t *selected_layer)
++{
++	r[0] = mt6989_read32(ovl, 0x0c);
++	r[1] = mt6989_read32(ovl, 0x2c);
++	r[2] = mt6989_read32(ovl, 0x24);
++	r[3] = mt6989_read32(ovl, 0x20);
++	r[4] = mt6989_read32(ovl, 0x324);
++	if (!(r[0] & 1)) {
++		return MT6989_DISPLAY_OVL_OFF;
++	}
++	if (!(r[1] & 3) || (r[1] & 0x1fc)) {
++		return MT6989_DISPLAY_LAYERS;
++	}
++	if (r[4] & 7) {
++		return MT6989_DISPLAY_EXT_LAYERS;
++	}
++	*selected_layer = (r[1] & 2) ? 1 : 0;
++	uint32_t layer = *selected_layer;
++	uint32_t delta = 0x20 * layer;
++	r[5] = mt6989_read32(ovl, 0x30 + delta);
++	r[6] = mt6989_read32(ovl, 0x38 + delta);
++	r[7] = mt6989_read32(ovl, 0x3c + delta);
++	r[8] = mt6989_read32(ovl, 0x4c + delta);
++	r[9] = mt6989_read32(ovl, 0x44 + delta);
++	r[10] = mt6989_read32(ovl, 0x40 + delta);
++	r[11] = mt6989_read32(ovl, 0xf40 + delta);
++	r[12] = mt6989_read32(ovl, 0xf4c + delta);
++	r[13] = mt6989_read32(ovl, 0x2d0);
++	r[24] = mt6989_read32(ovl, 0xc0 + delta);
++	if ((r[2] & (1U << (layer + 4))) || (r[5] & 0xfaf00e00U) || !(r[24] & 1) ||
++	    ((r[5] & 0x100) && (r[5] & 255) != 255) ||
++	    r[7] || r[8] || r[3] != r[6] || ((r[13] >> (layer * 4)) & 3)) {
++		return MT6989_DISPLAY_LAYOUT;
++	}
++	uint32_t format = (r[5] >> 12) & 15;
++	uint32_t swapped = (r[5] >> 24) & 1;
++	struct mt6989_fb fb;
++	mt6989_zero(&fb, sizeof(fb));
++	fb.base = ((uint64_t)(r[12] & 15) << 32) | r[11];
++	fb.width = r[6] & 0x1fff;
++	fb.height = (r[6] >> 16) & 0x1fff;
++	fb.stride = (r[9] & 0xffff) | ((r[10] & 15) << 16);
++	if (format == 2) {
++		fb.format = swapped ? MT6989_PIXEL_ABGR8888 : MT6989_PIXEL_ARGB8888;
++	} else if (format == 3) {
++		fb.format = swapped ? MT6989_PIXEL_BGRA8888 : MT6989_PIXEL_RGBA8888;
++	} else {
++		return MT6989_DISPLAY_FORMAT;
++	}
++	fb.size = (uint64_t)fb.stride * fb.height;
++	if (mt6989_fb_validate(&fb)) {
++		return MT6989_DISPLAY_BOUNDS;
++	}
++	struct mt6989_range pixels = {
++		fb.base,
++		(uint64_t)(fb.height - 1) * fb.stride + (uint64_t)fb.width * 4,
++	};
++	if (!mt6989_range_contains(reserved, &pixels)) {
++		return MT6989_DISPLAY_BOUNDS;
++	}
++	*framebuffer = fb;
++	return MT6989_DISPLAY_ACCEPTED;
++}
++
++static int
++mt6989_display_capture(const struct mt6989_view *view, const struct mt6989_range *reserved,
++    struct mt6989_scanout *s)
++{
++	if (!s) {
++		return -1;
++	}
++	if (!view || !reserved) {
++		s->valid = 0;
++		return -1;
++	}
++	struct mt6989_view v = *view;
++	mt6989_zero(s, sizeof(*s));
++	if (!v.ovl || !v.dsi || !v.mutex || !v.ovl_mutex || !v.side_mutex || !v.side_ovl_mutex ||
++	    (((uintptr_t)v.ovl | (uintptr_t)v.dsi | (uintptr_t)v.mutex | (uintptr_t)v.ovl_mutex |
++	      (uintptr_t)v.side_mutex | (uintptr_t)v.side_ovl_mutex) & 3) ||
++	    !reserved->base || !reserved->size || reserved->size > ~(uint64_t)0 - reserved->base) {
++		return -1;
++	}
++	s->view = v;
++	uint32_t *r = s->raw;
++	enum mt6989_refusal plane_status = mt6989_capture_plane(v.ovl, reserved, r,
++	    &s->framebuffer, &s->layer);
++	if (plane_status) {
++		return mt6989_refuse(s, plane_status);
++	}
++	r[14] = mt6989_read32(v.dsi, 0x10);
++	r[15] = mt6989_read32(v.dsi, 0x14);
++	r[16] = mt6989_read32(v.dsi, 0x0c);
++	r[17] = mt6989_read32(v.dsi, 0x60);
++	r[20] = mt6989_read32(v.mutex, 0x30);
++	r[21] = mt6989_read32(v.ovl_mutex, 0x30);
++	r[22] = mt6989_read32(v.mutex, 0x2c);
++	r[23] = mt6989_read32(v.ovl_mutex, 0x2c);
++	if ((r[14] & 0x15) || (r[15] & 3)) {
++		return mt6989_refuse(s, MT6989_DISPLAY_DSI_MODE);
++	}
++	if (!(r[14] & 2)) {
++		r[25] = mt6989_read32(v.dsi, 0x18);
++		r[26] = mt6989_read32(v.dsi, 0x104);
++		r[27] = mt6989_read32(v.dsi, 0xd00);
++		/* MT6989 programs the frame command itself (present() writes 0xd00
++		 * and 0x60); the handoff does not carry a preloaded 0x002c3909.
++		 * Lane count, packet footprint and queue size still must match.
++		 */
++		if ((r[25] & 0x3c) != 0x3c || (r[26] & 7) != 1 ||
++		    (r[17] & 0x780ff) != 0x8001) {
++			return mt6989_refuse(s, MT6989_DISPLAY_DSI_OFF);
++		}
++	}
++	int found = 0;
++	for (uint32_t id = 0; id < 5; ++id) {
++		uint32_t offset = id * 0x20;
++		uint32_t mod = mt6989_read32(v.mutex, 0x30 + offset);
++		uint32_t mod2 = mt6989_read32(v.mutex, 0x34 + offset);
++		if (!mod && !mod2) {
++			continue;
++		}
++		r[18] |= 1U << id;
++		if (!(mt6989_read32(v.ovl_mutex, 0x30 + offset) |
++		      mt6989_read32(v.ovl_mutex, 0x34 + offset))) {
++			continue;
++		}
++		s->mutex_id = id;
++		found = 1;
++	}
++	if (!found) {
++		return mt6989_refuse(s, MT6989_DISPLAY_MUTEX);
++	}
++	volatile uint32_t *banks[4] = { v.mutex, v.side_mutex, v.ovl_mutex, v.side_ovl_mutex };
++	uint32_t offset = s->mutex_id * 0x20;
++	for (uint32_t bank = 0; bank < 4; ++bank) {
++		s->mutex_mod[bank][0] = mt6989_read32(banks[bank], 0x30 + offset);
++		s->mutex_mod[bank][1] = mt6989_read32(banks[bank], 0x34 + offset);
++		s->mutex_sof[bank] = mt6989_read32(banks[bank], 0x2c + offset);
++		s->mutex_cfg[bank] = mt6989_read32(banks[bank], 8);
++	}
++	uint32_t side_disp = s->mutex_mod[1][0] | s->mutex_mod[1][1];
++	uint32_t side_ovl = s->mutex_mod[3][0] | s->mutex_mod[3][1];
++	s->side_active = (!!side_disp && !!side_ovl);
++	for (uint32_t bank = 0; bank < 4; ++bank) {
++		if ((bank & 1) && !s->side_active) {
++			continue;
++		}
++		if (s->mutex_sof[bank] & 0x1c7) {
++			return mt6989_refuse(s, MT6989_DISPLAY_MUTEX);
++		}
++	}
++	s->reservation = *reserved;
++	s->valid = 1;
++	return 0;
++}
++
++static int
++mt6989_wait_idle(volatile uint32_t *dsi)
++{
++	for (uint32_t i = 0; i < 20000000U; ++i) {
++		if (!(mt6989_read32(dsi, 0x0c) & (1U << 31))) {
++			return 0;
++		}
++	}
++	return -4;
++}
++
++/* A split OVL0/OVL1 scanout must describe two parts of one linear frame.
++ * This does not enable a second pixel mapping or duplicate any pixels. */
++static int
++mt6989_canvas(struct mt6989_scanout *s, uint32_t width, uint32_t height)
++{
++	const struct mt6989_fb *left = &s->framebuffer;
++	struct mt6989_fb right;
++	uint32_t layer, raw[28] = { 0 };
++	if (!s->side_active || !(s->mutex_mod[3][0] & 1U) || !s->view.side_ovl ||
++	    mt6989_capture_plane(s->view.side_ovl, &s->reservation, raw, &right, &layer) ||
++	    left->height != height || right.height != height || left->stride != right.stride ||
++	    left->format != right.format || width <= left->width || width <= right.width ||
++	    width > left->width + right.width ||
++	    right.base != left->base + (uint64_t)(width - right.width) * 4U) {
++		return -1;
++	}
++	struct mt6989_fb canvas = *left;
++	canvas.width = width;
++	if (mt6989_fb_validate(&canvas)) {
++		return -1;
++	}
++	s->companion = right;
++	s->companion_layer = layer;
++	s->canvas = canvas;
++	s->canvas_valid = 1;
++	return 0;
++}
++
++static int
++mt6989_validate_scanout(struct mt6989_scanout *s)
++{
++	if (!s || !s->valid || s->mutex_id >= 10) {
++		return -1;
++	}
++	struct mt6989_scanout current;
++	struct mt6989_range range = s->reservation;
++	mt6989_zero(&current, sizeof(current));
++	if (mt6989_display_capture(&s->view, &range, &current) ||
++	    current.mutex_id != s->mutex_id || current.layer != s->layer ||
++	    current.framebuffer.base != s->framebuffer.base ||
++	    current.framebuffer.width != s->framebuffer.width ||
++	    current.framebuffer.height != s->framebuffer.height ||
++	    current.framebuffer.stride != s->framebuffer.stride ||
++	    current.framebuffer.format != s->framebuffer.format) {
++		return mt6989_refuse(s, MT6989_DISPLAY_CHANGED);
++	}
++	if (current.side_active != s->side_active) {
++		return mt6989_refuse(s, MT6989_DISPLAY_CHANGED);
++	}
++	for (uint32_t bank = 0; bank < 4; ++bank) {
++		if (current.mutex_mod[bank][0] != s->mutex_mod[bank][0] ||
++		    current.mutex_mod[bank][1] != s->mutex_mod[bank][1] ||
++		    current.mutex_sof[bank] != s->mutex_sof[bank] ||
++		    current.mutex_cfg[bank] != s->mutex_cfg[bank]) {
++			return mt6989_refuse(s, MT6989_DISPLAY_CHANGED);
++		}
++	}
++	if (s->canvas_valid &&
++	    (mt6989_canvas(&current, s->canvas.width, s->canvas.height) ||
++	    current.companion_layer != s->companion_layer ||
++	    current.companion.base != s->companion.base || current.companion.width != s->companion.width ||
++	    current.companion.height != s->companion.height || current.companion.stride != s->companion.stride ||
++	    current.companion.format != s->companion.format)) {
++		return mt6989_refuse(s, MT6989_DISPLAY_CHANGED);
++	}
++	return 0;
++}
++
++static int
++mt6989_display_opaque(struct mt6989_scanout *s)
++{
++	int status = mt6989_validate_scanout(s);
++	if (status) {
++		return status;
++	}
++	volatile uint32_t *planes[2] = { s->view.ovl, s->view.side_ovl };
++	const uint32_t layers[2] = { s->layer, s->companion_layer };
++	const uint32_t count = s->canvas_valid ? 2U : 1U;
++	uint32_t control[2];
++	for (uint32_t i = 0; i < count; ++i) {
++		if (!planes[i]) {
++			return mt6989_refuse(s, MT6989_DISPLAY_CHANGED);
++		}
++		control[i] = mt6989_read32(planes[i], 0x30 + layers[i] * 0x20);
++	}
++	/* Native Boot_Video is BGRX and XNU leaves the high byte unused. Disable
++	 * blending on the adopted plane, preserving format, address and geometry.
++	 */
++	for (uint32_t i = 0; i < count; ++i) {
++		if (control[i] & 0x100) {
++			mt6989_write32(planes[i], 0x30 + layers[i] * 0x20, control[i] & ~0x100U);
++		}
++	}
++	mt6989_barrier();
++	for (uint32_t i = 0; i < count; ++i) {
++		if (mt6989_read32(planes[i], 0x30 + layers[i] * 0x20) != (control[i] & ~0x100U)) {
++			return mt6989_refuse(s, MT6989_DISPLAY_CHANGED);
++		}
++	}
++	s->raw[5] &= ~0x100U;
++	return 0;
++}
++
++static int
++mt6989_display_present_flags(struct mt6989_scanout *s, uint32_t flags)
++{
++	int status = 0;
++	if (flags & MT6989_PRESENT_REVALIDATE) {
++		status = mt6989_validate_scanout(s);
++		if (status) {
++			return status;
++		}
++	}
++	volatile uint32_t *dsi = s->view.dsi;
++	if (mt6989_wait_idle(dsi)) {
++		return mt6989_refuse(s, MT6989_DISPLAY_BUSY);
++	}
++	uint32_t start = mt6989_read32(dsi, 0);
++	uint32_t queue = mt6989_read32(dsi, 0x60);
++	if (start & ~1U) {
++		return mt6989_refuse(s, MT6989_DISPLAY_START_MODE);
++	}
++	s->irq_before = mt6989_read32(dsi, 0x0c);
++	/* INTSTA is write-zero-to-clear. Consume only our prior CMD_DONE/FRAME_DONE;
++	 * TE and unrelated status are preserved. FRAME_DONE must start clear.
++	 */
++	mt6989_write32(dsi, 0x0c, ~0x12U);
++	mt6989_barrier();
++	if (mt6989_read32(dsi, 0x0c) & 0x10) {
++		return mt6989_refuse(s, MT6989_DISPLAY_FRAME_UNCONFIRMED);
++	}
++	mt6989_barrier();
++	if (flags & MT6989_PRESENT_TRIGGER_MODE) {
++		mt6989_write32(dsi, 0x6c, mt6989_read32(dsi, 0x6c) | (1U << 16));
++	}
++	/* MT6989 frame command at CMDQ0; vendor config_trigger uses two masked
++	 * writes to CMDQ_CTRL (0x60): low byte = 1, then bit 15 = 1.
++	 */
++	mt6989_write32(dsi, 0xd00, 0x002c3909);
++	mt6989_write32(dsi, 0x60, (queue & ~0xffU) | 1U);
++	mt6989_write32(dsi, 0x60, mt6989_read32(dsi, 0x60) | 0x8000U);
++	uint32_t offset = s->mutex_id * 0x20;
++	/* Stock LK ddp_mutex enable clears INTEN (0x08) and writes EN=1 at
++	 * 0x20 + 0x20*id on all four banks: disp0, disp1, ovl0, ovl1.
++	 */
++	if (flags & MT6989_PRESENT_MUTEX) {
++		volatile uint32_t *banks[4] = { s->view.mutex, s->view.side_mutex,
++			                        s->view.ovl_mutex, s->view.side_ovl_mutex };
++		for (uint32_t bank = 0; bank < 4; ++bank) {
++			mt6989_write32(banks[bank], 8, 0);
++			mt6989_write32(banks[bank], 0x20 + offset, 1);
++		}
++	}
++	s->mutex_cfg[0] = s->mutex_cfg[2] = 0;
++	if (s->side_active) {
++		s->mutex_cfg[1] = s->mutex_cfg[3] = 0;
++	}
++	mt6989_barrier();
++	mt6989_write32(dsi, 0, start & ~1U);
++	mt6989_barrier();
++	mt6989_write32(dsi, 0, start | 1U);
++	mt6989_barrier();
++	/* The final START=0 is part of MT6989 config_trigger, not cleanup. */
++	mt6989_write32(dsi, 0, 0);
++	mt6989_barrier();
++	int idle_status = mt6989_wait_idle(dsi);
++	s->irq_after = mt6989_read32(dsi, 0x0c);
++	if (idle_status) {
++		return mt6989_refuse(s, MT6989_DISPLAY_BUSY);
++	}
++	for (uint32_t i = 0; i < 2000000U; ++i) {
++		s->irq_after = mt6989_read32(dsi, 0x0c);
++		if (s->irq_after & 0x10) {
++			break;
++		}
++	}
++	if (s->irq_after & (1U << 31)) {
++		return mt6989_refuse(s, MT6989_DISPLAY_BUSY);
++	}
++	if (!(s->irq_after & 0x10)) {
++		return mt6989_refuse(s, MT6989_DISPLAY_FRAME_UNCONFIRMED);
++	}
++	if (flags & MT6989_PRESENT_STAGE2) {
++		mt6989_write32(dsi, 0x0c, ~0x10U);
++		mt6989_barrier();
++		if (mt6989_wait_idle(dsi)) {
++			return mt6989_refuse(s, MT6989_DISPLAY_BUSY);
++		}
++		mt6989_write32(dsi, 0x6c, mt6989_read32(dsi, 0x6c) & ~(1U << 16));
++		mt6989_barrier();
++	}
++	s->refusal = MT6989_DISPLAY_ACCEPTED;
++	return 0;
++}
++
++static int
++mt6989_prop_u32(DTEntry node, const char *name, uint32_t *out)
++{
++	void const *value = 0;
++	unsigned int size = 0;
++	if (SecureDTGetProperty(node, name, &value, &size) != kSuccess ||
++	    size != sizeof(uint32_t) || !value) {
++		return -1;
++	}
++	mt6989_copy(out, value, sizeof(uint32_t));
++	return 0;
++}
++
++static int
++mt6989_prop_u64_pair(DTEntry node, const char *name, uint64_t *a, uint64_t *b)
++{
++	void const *value = 0;
++	unsigned int size = 0;
++	if (SecureDTGetProperty(node, name, &value, &size) != kSuccess ||
++	    size != 16 || !value) {
++		return -1;
++	}
++	mt6989_copy(a, value, sizeof(uint64_t));
++	mt6989_copy(b, (const unsigned char *)value + 8, sizeof(uint64_t));
++	return 0;
++}
++
++/* Adopt before VC can draw. Neither ADT nor Boot_Video alone authorizes a write. */
++int
++yukino_console_adopt(PE_Video *video)
++{
++	static const uint64_t expected[MT6989_BANK_COUNT] = {
++		0x14402000ULL, /* OVL0 */
++		0x1420a000ULL, /* DSI0 */
++		0x14001000ULL, /* mutex0 */
++		0x14401000ULL, /* ovl_mutex */
++		0x14201000ULL, /* side_mutex */
++		0x14601000ULL, /* side_ovl_mutex */
++		0x14602000ULL, /* OVL1 */
++	};
++	static const char compatible[] = "mediatek,mt6989-inherited-display";
++	DTEntry node;
++	void const *value = 0;
++	unsigned int size = 0;
++	struct mt6989_fb fb;
++	struct mt6989_range reserved;
++	uint64_t banks[MT6989_BANK_COUNT][2];
++	volatile uint32_t *mapped[MT6989_BANK_COUNT];
++	unsigned char registers[MT6989_BANK_COUNT * 16];
++	struct mt6989_view view;
++	const struct mt6989_range allocation = { MT6989_FRAMEBUFFER_BASE, MT6989_FRAMEBUFFER_SIZE };
++
++	if (ready) {
++		return 0;
++	}
++	if (!video || !video->v_baseAddr) {
++		return -1;
++	}
++	if (SecureDTLookupEntry(NULL, "/yukino-framebuffer", &node) != kSuccess) {
++		return -2;
++	}
++	if (SecureDTGetProperty(node, "compatible", &value, &size) != kSuccess ||
++	    size != sizeof(compatible) || !value ||
++	    __builtin_memcmp(value, compatible, sizeof(compatible)) != 0) {
++		return -2;
++	}
++	mt6989_zero(&fb, sizeof(fb));
++	if (mt6989_prop_u64_pair(node, "reg", &fb.base, &fb.size) ||
++	    mt6989_prop_u32(node, "width", &fb.width) ||
++	    mt6989_prop_u32(node, "height", &fb.height) ||
++	    mt6989_prop_u32(node, "stride", &fb.stride) ||
++	    mt6989_prop_u32(node, "format", &fb.format) ||
++	    mt6989_fb_validate(&fb)) {
++		return -3;
++	}
++	reserved = (struct mt6989_range){ fb.base, fb.size };
++	if ((fb.format != MT6989_PIXEL_XRGB8888 && fb.format != MT6989_PIXEL_ARGB8888) ||
++	    fb.size != (uint64_t)fb.stride * fb.height || !mt6989_range_contains(&allocation, &reserved) ||
++	    fb.width != 1264 || fb.height != 2780 || (fb.base & 3) || (fb.stride & 3) ||
++	    (video->v_baseAddr & ~1UL) != fb.base || video->v_width != fb.width ||
++	    video->v_height != fb.height || video->v_rowBytes != fb.stride || video->v_depth != 32) {
++		return -3;
++	}
++	if (SecureDTGetProperty(node, "display-reg", &value, &size) != kSuccess ||
++	    size != sizeof(registers) || !value) {
++		return -4;
++	}
++	mt6989_copy(registers, value, sizeof(registers));
++	for (int i = 0; i < MT6989_BANK_COUNT; ++i) {
++		int off = i * 16;
++		mt6989_copy(&banks[i][0], &registers[off], 8);
++		mt6989_copy(&banks[i][1], &registers[off + 8], 8);
++		if (i == MT6989_RESERVED_WINDOW_ID && !banks[i][0] && !banks[i][1]) {
++			mapped[i] = 0;
++			continue;
++		}
++		if (banks[i][0] != expected[i] || banks[i][1] != MT6989_BANK_SIZE) {
++			return -4;
++		}
++		vm_offset_t va = ml_io_map((vm_offset_t)banks[i][0], (vm_size_t)banks[i][1]);
++		if (!va) {
++			return -5;
++		}
++		mapped[i] = (volatile uint32_t *)va;
++	}
++	view = (struct mt6989_view){ mapped[0], mapped[1], mapped[2], mapped[3],
++		                        mapped[4], mapped[5], mapped[6] };
++	if (mt6989_display_capture(&view, &reserved, &scanout)) {
++		return -6;
++	}
++	if (scanout.framebuffer.width != fb.width && mt6989_canvas(&scanout, fb.width, fb.height)) {
++		return -7;
++	}
++	const struct mt6989_fb *actual = scanout.canvas_valid ? &scanout.canvas : &scanout.framebuffer;
++	if (actual->base != fb.base || actual->width != fb.width || actual->height != fb.height ||
++	    actual->stride != fb.stride || actual->format != fb.format) {
++		return -7;
++	}
++	if (mt6989_display_opaque(&scanout)) {
++		return -8;
++	}
++	video->v_baseAddr = fb.base | 1UL;
++	video->v_rowBytes = fb.stride;
++	video->v_width = fb.width;
++	video->v_height = fb.height;
++	video->v_depth = 32;
++	video->v_length = fb.size;
++	video->v_offset = video->v_display = video->v_rotate = 0;
++	video->v_scale = kPEScaleFactor1x;
++	ready = 1;
++	return 0;
++}
++
++/* Map only at enable, outside the VC ticket lock. Failure can be retried on
++ * re-acquire; neither a polled character nor a locked LF may allocate here. */
++void
++yukino_console_prepare_wdt(void)
++{
++	if (ready && !wdt) {
++		wdt = (volatile uint32_t *)ml_io_map(MT6989_WDT_BASE, MT6989_WDT_SIZE);
++	}
++}
++
++void
++yukino_console_pet(void)
++{
++	if (wdt) {
++		wdt[MT6989_WDT_RESTART / 4] = MT6989_WDT_KEY;
++	}
++}
++
++#if DEVELOPMENT || DEBUG
++/* Direct pmsg, never printf. First submission and at most three failures.
++ * A/B: one/two attempts. w: mapping present, not hardware acknowledgement. */
++static void
++yukino_report(int first, int status)
++{
++	static unsigned int failures;
++	static int announced;
++	if (!announced || (status && failures < 3)) {
++		char line[] = "YVC A w0 rc=00 why=00\n";
++		const char *hex = "0123456789abcdef";
++		unsigned int reason = (unsigned int)scanout.refusal;
++		line[4] = first ? 'B' : 'A';
++		line[7] = wdt ? '1' : '0';
++		line[12] = hex[((unsigned int)status >> 4) & 15];
++		line[13] = hex[(unsigned int)status & 15];
++		line[19] = hex[(reason >> 4) & 15];
++		line[20] = hex[reason & 15];
++		announced = 1;
++		if (status) {
++			++failures;
++		}
++		realme_neo7_ramoops_mark(line);
++	}
++}
++#endif
++
++int
++yukino_console_present(void)
++{
++	yukino_console_pet();
++	if (!ready) {
++		return 0;
++	}
++	if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
++		return -1;
++	}
++	mt6989_barrier();
++	int first = mt6989_display_present_flags(&scanout, MT6989_PRESENT_ALL | MT6989_PRESENT_REVALIDATE);
++	int status = first ? mt6989_display_present_flags(&scanout, MT6989_PRESENT_ALL) : 0;
++#if DEVELOPMENT || DEBUG
++	yukino_report(first, status);
++#endif
++	__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
++	return status;
++}
+diff --git a/osfmk/console/yukino_console.h b/osfmk/console/yukino_console.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cad6460656872d1a66c3e8f2bcb3430d4d067d9
+--- /dev/null
++++ b/osfmk/console/yukino_console.h
+@@ -0,0 +1,8 @@
++#ifndef _OSFMK_CONSOLE_YUKINO_CONSOLE_H_
++#define _OSFMK_CONSOLE_YUKINO_CONSOLE_H_
++struct PE_Video;
++int yukino_console_adopt(struct PE_Video *video);
++void yukino_console_prepare_wdt(void);
++void yukino_console_pet(void);
++int yukino_console_present(void);
++#endif
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 0d17e0519acaaa984f3b97e02c5125a11f576c17..8d73bf247c0d591e5b6a0cf2ff485afd464dce22 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -8,6 +8,9 @@
+ #include <mach/vm_param.h>
+ #include <pexpert/protos.h>
+ #include <pexpert/pexpert.h>
++#include <console/serial_protos.h>
++#include <console/video_console.h>
++#include <console/yukino_console.h>
+ #include <pexpert/boot.h>
+ #include <pexpert/device_tree.h>
+ #include <pexpert/pe_images.h>
+@@ -561,6 +564,22 @@ PE_create_console(void)
+ 	 */
+ 	check_for_panic_log();
+ 
++	if (PE_state.video.v_baseAddr) {
++		int status = yukino_console_adopt(&PE_state.video);
++		if (status == 0) {
++			(void)switch_to_video_console();
++			PE_initialize_console(&PE_state.video, kPETextMode);
++			initialize_screen(NULL, kPEAcquireScreen);
++			printf("yukino-console: scanout adopted, single frame, WCOMB requested\n");
++			return;
++		}
++		/* Never map an unvalidated Boot_Video as a fallback. */
++		PE_state.video = (PE_Video){ 0 };
++		PE_initialize_console(&PE_state.video, kPETextMode);
++		printf("yukino-console: adopt failed %d, no video\n", status);
++		return;
++	}
++
+ 	if (PE_state.video.v_display) {
+ 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
+ 	} else {
