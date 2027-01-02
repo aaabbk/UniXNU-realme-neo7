@@ -1,0 +1,18 @@
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+--- a/osfmk/console/realme_neo7_display.c
++++ b/osfmk/console/realme_neo7_display.c
+@@ -704,11 +704,14 @@ neo7_mirror(void)
+ #if DEVELOPMENT
+ 	neo7_tp_step('c');
+ #endif
+ 	for (uint32_t i = 0; i < words; ++i) {
+ 		dst[i] = src[i];
+ 	}
++#if DEVELOPMENT
++	neo7_tp_step('z');
++#endif
+ 	neo7_barrier();
+ #if DEVELOPMENT
+ 	neo7_tp_step('C');
+ #endif
+ }
