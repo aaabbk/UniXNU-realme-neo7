@@ -1,0 +1,753 @@
+diff --git a/osfmk/kern/realme_neo7_ramoops.h b/osfmk/kern/realme_neo7_ramoops.h
+--- a/osfmk/kern/realme_neo7_ramoops.h
++++ b/osfmk/kern/realme_neo7_ramoops.h
+@@ -60,6 +60,20 @@
+ void realme_neo7_lm_phase(const char *pending, const char *entered);
+ #define NEO7_LM_PHASE(id) realme_neo7_lm_phase("Z" id "0\n", "Z" id "1\n")
+ #endif
++#if DEVELOPMENT
++/* One status-line present window. No console, storage or Image4 dependency. */
++bool realme_neo7_tp_open(void);
++bool realme_neo7_tp_entry(void);
++void realme_neo7_tp_close(void);
++void realme_neo7_tp_point(char attempt, char point);
++void realme_neo7_tp_irq(char attempt, char point, unsigned int irq);
++void realme_neo7_tp_result(int status, unsigned int refusal, bool sampled, unsigned int irq);
++unsigned int realme_neo7_tp_claim(char kind);
++void realme_neo7_tp_cancel(char kind);
++void realme_neo7_tp_fault(unsigned int phase, char kind, unsigned long long esr,
++    unsigned long long pc, unsigned long long lr, bool valid, unsigned long long far);
++void realme_neo7_tp_event(char kind, unsigned long long value, unsigned int detail);
++#endif
+ void realme_neo7_trace_image4_random(bool enable);
+ bool realme_neo7_is_image4_start_thread(void);
+ 
+diff --git a/osfmk/kern/realme_neo7_ramoops.c b/osfmk/kern/realme_neo7_ramoops.c
+--- a/osfmk/kern/realme_neo7_ramoops.c
++++ b/osfmk/kern/realme_neo7_ramoops.c
+@@ -111,6 +111,173 @@
+ }
+ #endif
+ 
++#if DEVELOPMENT
++/* Only the VC caller arms this once. Keep stage and attempt in one word so
++ * asynchronous evidence does not need a thread lookup or a second sample.
++ * Closure is separate and irreversible, even for a delayed candidate. */
++static unsigned int neo7_tp_phase;
++static bool neo7_tp_recording, neo7_tp_closed;
++static unsigned char neo7_tp_count[256];
++
++static unsigned int
++neo7_tp_pack(char attempt, char point)
++{
++	return ((unsigned int)attempt << 8) | (unsigned char)point;
++}
++
++bool
++realme_neo7_tp_open(void)
++{
++	unsigned int expected = 0;
++	return __atomic_compare_exchange_n(&neo7_tp_phase, &expected, neo7_tp_pack('0', '+'),
++	           false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
++}
++
++void
++realme_neo7_tp_close(void)
++{
++	__atomic_store_n(&neo7_tp_closed, true, __ATOMIC_RELEASE);
++}
++
++bool
++realme_neo7_tp_entry(void)
++{
++	/* First C entrant is a candidate, not an owner assertion. A nested
++	 * present cannot consume the ticket twice. Report the original test. */
++	unsigned int expected = neo7_tp_pack('0', '+');
++	if (__atomic_load_n(&neo7_tp_phase, __ATOMIC_RELAXED) != expected ||
++	    __atomic_load_n(&neo7_tp_closed, __ATOMIC_ACQUIRE) ||
++	    !__atomic_compare_exchange_n(&neo7_tp_phase, &expected, neo7_tp_pack('0', 'e'),
++	    false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++		return false;
++	}
++	realme_neo7_ramoops_mark("q0e\n");
++	return true;
++}
++
++void
++realme_neo7_tp_point(char attempt, char point)
++{
++	if (__atomic_load_n(&neo7_tp_closed, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	char text[] = { 'q', attempt, point, '\n', '\0' };
++	__atomic_store_n(&neo7_tp_phase, neo7_tp_pack(attempt, point), __ATOMIC_RELEASE);
++	realme_neo7_ramoops_mark(text);
++}
++
++static void
++neo7_tp_hex(char *out, unsigned long long value, unsigned int digits)
++{
++	for (unsigned int i = digits; i != 0; --i, value >>= 4) {
++		out[i - 1] = "0123456789abcdef"[value & 15];
++	}
++}
++
++void
++realme_neo7_tp_irq(char attempt, char point, unsigned int irq)
++{
++	if (__atomic_load_n(&neo7_tp_closed, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	char text[] = "q00:00000000\n";
++	__atomic_store_n(&neo7_tp_phase, neo7_tp_pack(attempt, point), __ATOMIC_RELEASE);
++	text[1] = attempt;
++	text[2] = point;
++	neo7_tp_hex(text + 4, irq, 8);
++	realme_neo7_ramoops_mark(text);
++}
++
++void
++realme_neo7_tp_result(int status, unsigned int refusal, bool sampled, unsigned int irq)
++{
++	if (__atomic_load_n(&neo7_tp_closed, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	unsigned int phase = __atomic_load_n(&neo7_tp_phase, __ATOMIC_ACQUIRE);
++	char line[] = "j00:00000000:--------:--------\n";
++	line[1] = (char)(phase >> 8);
++	line[2] = (char)phase;
++	neo7_tp_hex(line + 4, (unsigned int)status, 8);
++	/* The -1 validation exit did not assign a refusal. An old IRQ is
++	 * meaningless unless this very attempt passed the post-idle read. */
++	if (status != -1) {
++		neo7_tp_hex(line + 13, refusal, 8);
++	}
++	if (sampled) {
++		neo7_tp_hex(line + 22, irq, 8);
++	}
++	realme_neo7_ramoops_mark(line);
++}
++
++/* One non-waiting gate for all exceptional records, including nested faults
++ * during pmsg publication. Never reset budgets after a recoverable trap. */
++unsigned int
++realme_neo7_tp_claim(char kind)
++{
++	unsigned int phase = __atomic_load_n(&neo7_tp_phase, __ATOMIC_ACQUIRE);
++	if (!phase || __atomic_load_n(&neo7_tp_closed, __ATOMIC_ACQUIRE) ||
++	    __atomic_exchange_n(&neo7_tp_recording, true, __ATOMIC_ACQUIRE)) {
++		return 0;
++	}
++	unsigned char *count = &neo7_tp_count[(unsigned char)kind];
++	unsigned int limit = kind == 'E' ? 2U :
++	    (kind == 'R' || kind == 'D' || kind == 'C' || kind == 'V' || kind == 'N' || kind == 'F') ? 8U : 1U;
++	if (*count >= limit) {
++		__atomic_store_n(&neo7_tp_recording, false, __ATOMIC_RELEASE);
++		return 0;
++	}
++	++*count;
++	return phase;
++}
++
++void
++realme_neo7_tp_cancel(char kind)
++{
++	/* An excluded exception must not consume an EL1 budget. */
++	--neo7_tp_count[(unsigned char)kind];
++	__atomic_store_n(&neo7_tp_recording, false, __ATOMIC_RELEASE);
++}
++
++static void
++neo7_tp_publish(char *line, unsigned int phase, char kind)
++{
++	line[2] = kind;
++	line[3] = (char)(phase >> 8);
++	line[4] = (char)phase;
++	realme_neo7_ramoops_mark(line);
++	__atomic_store_n(&neo7_tp_recording, false, __ATOMIC_RELEASE);
++}
++
++/* A leading LF separates a partial interrupted line. Only an EL1 abort
++ * with a usable FAR records an address. Never dereference any saved PC. */
++void
++realme_neo7_tp_fault(unsigned int phase, char kind, unsigned long long esr,
++    unsigned long long pc, unsigned long long lr, bool valid, unsigned long long far)
++{
++	char line[] = "\nx000:0000000000000000:0000000000000000:0000000000000000:0:----------------\n";
++	neo7_tp_hex(line + 6, esr, 16);
++	neo7_tp_hex(line + 23, pc, 16);
++	neo7_tp_hex(line + 40, lr, 16);
++	if (valid) {
++		line[57] = '1';
++		neo7_tp_hex(line + 59, far, 16);
++	}
++	neo7_tp_publish(line, phase, kind);
++}
++
++void
++realme_neo7_tp_event(char kind, unsigned long long value, unsigned int detail)
++{
++	unsigned int phase = realme_neo7_tp_claim(kind);
++	if (phase) {
++		char line[] = "\nx000:0000000000000000:00000000\n";
++		neo7_tp_hex(line + 6, value, 16);
++		neo7_tp_hex(line + 23, detail, 8);
++		neo7_tp_publish(line, phase, kind);
++	}
++}
++#endif
+ void
+ realme_neo7_ramoops_init(void)
+ {
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1368,6 +1368,9 @@
+ 			NEO7_VG_EVENT(vg, "p");
+ #endif
+ #if DEVELOPMENT
++#if DEVELOPMENT
++			const bool tpWindow = lmLF && realme_neo7_tp_open();
++#endif
+ 			if (lmLF) {
+ 				realme_neo7_ramoops_mark("Tp+\n");
+ 			}
+@@ -1375,6 +1378,11 @@
+ 			if (lmLF) {
+ 				realme_neo7_result('P', lmStatus);
+ 			}
++#if DEVELOPMENT
++			if (tpWindow) {
++				realme_neo7_tp_close();
++			}
++#endif
+ #else
+ 			(void)realme_neo7_display_present();
+ #endif
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+--- a/osfmk/console/realme_neo7_display.c
++++ b/osfmk/console/realme_neo7_display.c
+@@ -125,6 +125,20 @@
+ static volatile void *neo7_wdt_mapping;
+ static int neo7_wdt_failed;
+ 
++#if DEVELOPMENT
++/* Access these only while the existing busy flag is held. Neither the
++ * skipped-line watchdog nor a nested busy return can borrow this state. */
++static char neo7_tp_attempt;
++static bool neo7_tp_store, neo7_tp_irq;
++
++static void
++neo7_tp_step(char point)
++{
++	if (neo7_tp_attempt) {
++		realme_neo7_tp_point(neo7_tp_attempt, point);
++	}
++}
++#endif
+ static void
+ neo7_zero(void *p, size_t n)
+ {
+@@ -446,16 +460,28 @@
+ 	int status = 0;
+ 	if (flags & NEO7_PRESENT_REVALIDATE) {
+ 		REALME_NEO7_IMAGE4_STEP("DV+");
++#if DEVELOPMENT
++		neo7_tp_step('v');
++#endif
+ 		status = neo7_validate_scanout(s);
++#if DEVELOPMENT
++		neo7_tp_step('V');
++#endif
+ 		REALME_NEO7_IMAGE4_STEP("DV-");
+ 		if (status) {
+ 			return status;
+ 		}
+ 	}
+ 	volatile uint32_t *dsi = s->view.dsi;
++#if DEVELOPMENT
++	neo7_tp_step('i');
++#endif
+ 	if (neo7_wait_idle(dsi)) {
+ 		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+ 	}
++#if DEVELOPMENT
++	neo7_tp_step('I');
++#endif
+ 	uint32_t start = neo7_read32(dsi, 0);
+ 	uint32_t queue = neo7_read32(dsi, 0x60);
+ 	if (start & ~1U) {
+@@ -472,6 +498,9 @@
+ 	}
+ 	neo7_barrier();
+ 	REALME_NEO7_IMAGE4_STEP("DT+");
++#if DEVELOPMENT
++	neo7_tp_step('t');
++#endif
+ 	if (flags & NEO7_PRESENT_TRIGGER_MODE) {
+ 		neo7_write32(dsi, 0x6c, neo7_read32(dsi, 0x6c) | (1U << 16));
+ 	}
+@@ -505,19 +534,36 @@
+ 	/* The final START=0 is part of MT6989 config_trigger, not cleanup. */
+ 	neo7_write32(dsi, 0, 0);
+ 	neo7_barrier();
++#if DEVELOPMENT
++	neo7_tp_step('T');
++#endif
+ 	REALME_NEO7_IMAGE4_STEP("DT-");
+ 	int idle_status = neo7_wait_idle(dsi);
+ 	s->irq_after = neo7_read32(dsi, 0x0c);
++#if DEVELOPMENT
++	if (neo7_tp_attempt) {
++		neo7_tp_irq = true;
++		realme_neo7_tp_irq(neo7_tp_attempt, 'o', s->irq_after);
++	}
++#endif
+ 	if (idle_status) {
+ 		return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+ 	}
+ 	REALME_NEO7_IMAGE4_STEP("DF+");
++#if DEVELOPMENT
++	neo7_tp_step('f');
++#endif
+ 	for (uint32_t i = 0; i < 2000000U; ++i) {
+ 		s->irq_after = neo7_read32(dsi, 0x0c);
+ 		if (s->irq_after & 0x10) {
+ 			break;
+ 		}
+ 	}
++#if DEVELOPMENT
++	if (neo7_tp_attempt) {
++		realme_neo7_tp_irq(neo7_tp_attempt, 'F', s->irq_after);
++	}
++#endif
+ #if DEVELOPMENT || DEBUG
+ 	/* A timeout can also take the BUSY return. Never re-read INTSTA. */
+ 	if (!(s->irq_after & 0x10)) {
+@@ -533,13 +579,22 @@
+ 		return neo7_refuse(s, NEO7_DISPLAY_FRAME_UNCONFIRMED);
+ 	}
+ 	if (flags & NEO7_PRESENT_STAGE2) {
++#if DEVELOPMENT
++		neo7_tp_step('s');
++#endif
+ 		neo7_write32(dsi, 0x0c, ~0x10U);
+ 		neo7_barrier();
++#if DEVELOPMENT
++		neo7_tp_step('h');
++#endif
+ 		if (neo7_wait_idle(dsi)) {
+ 			return neo7_refuse(s, NEO7_DISPLAY_BUSY);
+ 		}
+ 		neo7_write32(dsi, 0x6c, neo7_read32(dsi, 0x6c) & ~(1U << 16));
+ 		neo7_barrier();
++#if DEVELOPMENT
++		neo7_tp_step('S');
++#endif
+ 	}
+ 	s->refusal = NEO7_DISPLAY_ACCEPTED;
+ 	return 0;
+@@ -555,14 +610,30 @@
+ neo7_watchdog_pet(void)
+ {
+ 	if (!neo7_wdt_mapping && !neo7_wdt_failed) {
++#if DEVELOPMENT
++		neo7_tp_step('m');
++#endif
+ 		vm_offset_t mapping = ml_io_map((vm_offset_t)NEO7_WDT_BASE, (vm_size_t)NEO7_WDT_SIZE);
+ 		if (!mapping) {
+ 			neo7_wdt_failed = 1;
++#if DEVELOPMENT
++			neo7_tp_step('f');
++#endif
+ 			return;
+ 		}
+ 		neo7_wdt_mapping = (volatile void *)mapping;
++#if DEVELOPMENT
++	} else if (neo7_tp_attempt) {
++		neo7_tp_step(neo7_wdt_mapping ? 'l' : 's');
++#endif
+ 	}
+ 	if (neo7_wdt_mapping) {
++#if DEVELOPMENT
++		if (neo7_tp_attempt) {
++			neo7_tp_store = true;
++			neo7_tp_step('r');
++		}
++#endif
+ 		*(volatile uint32_t *)((volatile char *)neo7_wdt_mapping + NEO7_WDT_RESTART) =
+ 		    (uint32_t)NEO7_WDT_KEY;
+ 	}
+@@ -610,19 +681,36 @@
+ static void
+ neo7_mirror(void)
+ {
++#if DEVELOPMENT
++	neo7_tp_step('M');
++#endif
+ 	if (neo7_mirror_state == 0) {
++#if DEVELOPMENT
++		neo7_tp_step('p');
++#endif
+ 		neo7_probe_mirror();
+ 	}
+ 	if (neo7_mirror_state != 1 || !neo7_mirror_pixels || !vinfo.v_baseaddr) {
++#if DEVELOPMENT
++		if (neo7_tp_attempt) {
++			neo7_tp_step(neo7_mirror_state != 1 ? 'D' : !neo7_mirror_pixels ? 'P' : 'V');
++		}
++#endif
+ 		return;
+ 	}
+ 	const volatile uint64_t *src = (const volatile uint64_t *)(uintptr_t)vinfo.v_baseaddr;
+ 	volatile uint64_t *dst = (volatile uint64_t *)neo7_mirror_pixels;
+ 	uint32_t words = neo7_mirror_bytes / 8U;
++#if DEVELOPMENT
++	neo7_tp_step('c');
++#endif
+ 	for (uint32_t i = 0; i < words; ++i) {
+ 		dst[i] = src[i];
+ 	}
+ 	neo7_barrier();
++#if DEVELOPMENT
++	neo7_tp_step('C');
++#endif
+ }
+ 
+ static int
+@@ -792,6 +880,9 @@
+ int
+ realme_neo7_display_present(void)
+ {
++#if DEVELOPMENT
++	const bool tpCall = realme_neo7_tp_entry();
++#endif
+ #if DEVELOPMENT
+ 	if (realme_neo7_nv_dispatching()) {
+ 		realme_neo7_ramoops_mark("NP+\n");
+@@ -803,7 +894,17 @@
+ #if DEVELOPMENT
+ 	const bool lmLF = realme_neo7_lm_dispatch();
+ #endif
++#if DEVELOPMENT
++	if (tpCall) {
++		realme_neo7_tp_point('0', lmLF ? 'y' : 'n');
++	}
++#endif
+ 	if (neo7_init_state <= 0) {
++#if DEVELOPMENT
++		if (tpCall) {
++			realme_neo7_tp_point('0', 'i');
++		}
++#endif
+ #if DEVELOPMENT
+ 		if (lmLF) {
+ 			realme_neo7_ramoops_mark("Tpi\n");
+@@ -812,7 +913,17 @@
+ 		return -1;
+ 	}
+ 	REALME_NEO7_IMAGE4_STEP("DL?");
++#if DEVELOPMENT
++	if (tpCall) {
++		realme_neo7_tp_point('0', 'b');
++	}
++#endif
+ 	if (__atomic_exchange_n(&neo7_present_busy, 1, __ATOMIC_ACQUIRE)) {
++#if DEVELOPMENT
++		if (tpCall) {
++			realme_neo7_tp_point('0', 'x');
++		}
++#endif
+ 		REALME_NEO7_IMAGE4_STEP("DLB");
+ #if DEVELOPMENT
+ 		if (lmLF) {
+@@ -821,10 +932,22 @@
+ #endif
+ 		return -1;
+ 	}
++#if DEVELOPMENT
++	if (tpCall) {
++		neo7_tp_attempt = '0';
++		neo7_tp_store = false;
++		neo7_tp_step('B');
++	}
++#endif
+ 	REALME_NEO7_IMAGE4_STEP("DL+");
+ 	REALME_NEO7_IMAGE4_STEP("DW+");
+ 	neo7_watchdog_pet();
+ 	neo7_barrier();
++#if DEVELOPMENT
++	if (tpCall) {
++		neo7_tp_step(neo7_tp_store ? 'W' : 'N');
++	}
++#endif
+ 	REALME_NEO7_IMAGE4_STEP("DW-");
+ 	REALME_NEO7_IMAGE4_STEP("DM+");
+ 	neo7_mirror();
+@@ -834,7 +957,20 @@
+ 		realme_neo7_ramoops_mark("Tpa\n");
+ 	}
+ #endif
++#if DEVELOPMENT
++	if (tpCall) {
++		neo7_tp_attempt = '1';
++		neo7_tp_irq = false;
++		neo7_tp_step('a');
++	}
++#endif
+ 	status = neo7_display_present(&neo7_scanout);
++#if DEVELOPMENT
++	if (tpCall) {
++		realme_neo7_tp_result(status, neo7_scanout.refusal, neo7_tp_irq,
++		    neo7_tp_irq ? neo7_scanout.irq_after : 0);
++	}
++#endif
+ 	if (status) {
+ #if DEVELOPMENT
+ 		if (lmLF) {
+@@ -846,10 +982,34 @@
+ 		 * submission just changed; retry the complete sequence without it.
+ 		 */
+ 		REALME_NEO7_IMAGE4_STEP("DR+");
++#if DEVELOPMENT
++		if (tpCall) {
++			neo7_tp_attempt = '2';
++			neo7_tp_irq = false;
++			neo7_tp_step('a');
++		}
++#endif
+ 		status = neo7_display_present_flags(&neo7_scanout, NEO7_PRESENT_ALL);
++#if DEVELOPMENT
++		if (tpCall) {
++			realme_neo7_tp_result(status, neo7_scanout.refusal, neo7_tp_irq,
++			    neo7_tp_irq ? neo7_scanout.irq_after : 0);
++		}
++#endif
+ 		REALME_NEO7_IMAGE4_STEP("DR-");
+ 	}
++#if DEVELOPMENT
++	const char tpLast = tpCall ? neo7_tp_attempt : 0;
++	if (tpCall) {
++		neo7_tp_attempt = 0;
++	}
++#endif
+ 	__atomic_store_n(&neo7_present_busy, 0, __ATOMIC_RELEASE);
++#if DEVELOPMENT
++	if (tpCall) {
++		realme_neo7_tp_point(tpLast, 'u');
++	}
++#endif
+ 	REALME_NEO7_IMAGE4_STEP("DL-");
+ 	return status;
+ }
+\ No newline at end of file
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -669,12 +669,33 @@
+ 	    state->pc, state->cpsr, state->esr, state->far);
+ }
+ 
++#if DEVELOPMENT
++static __attribute__((noinline)) void
++neo7_tp_exception(const arm_saved_state_t *state, char kind, uint64_t esr, uint64_t far)
++{
++	unsigned int phase = realme_neo7_tp_claim(kind);
++	if (phase) {
++		if ((get_saved_state_cpsr(state) & PSR64_MODE_EL_MASK) != PSR64_MODE_EL1) {
++			realme_neo7_tp_cancel(kind);
++			return;
++		}
++		bool valid = kind != 'A' &&
++		    ((ESR_EC(esr) == ESR_EC_DABORT_EL1 && !(esr & ISS_DA_FNV)) ||
++		    (ESR_EC(esr) == ESR_EC_IABORT_EL1 && !(esr & ISS_IA_FNV)));
++		realme_neo7_tp_fault(phase, kind, esr, (uint64_t)get_saved_state_pc(state),
++		    (uint64_t)get_saved_state_lr(state), valid, far);
++	}
++}
++#endif
+ void
+ sleh_synchronous_sp1(arm_context_t *context, uint64_t esr, vm_offset_t far __unused)
+ {
+ 	esr_exception_class_t  class = ESR_EC(esr);
+ 	arm_saved_state_t    * state = &context->ss;
+ 
++#if DEVELOPMENT
++	neo7_tp_exception(&context->ss, 'L', esr, far);
++#endif
+ 	switch (class) {
+ 	case ESR_EC_UNCATEGORIZED:
+ 	{
+@@ -810,6 +831,9 @@
+ #endif /* CONFIG_XNUPOST */
+ 
+ 	ASSERT_CONTEXT_SANITY(context);
++#if DEVELOPMENT
++	neo7_tp_exception(&context->ss, 'E', esr, far);
++#endif
+ #if DEVELOPMENT || DEBUG
+ 	if (realme_neo7_is_image4_start_thread()) {
+ 		realme_neo7_sync_mark(state, esr, far);
+@@ -3190,6 +3214,9 @@
+ void
+ sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
+ {
++#if DEVELOPMENT
++	neo7_tp_exception(&context->ss, 'A', esr, far);
++#endif
+ 	task_vtimer_check(current_thread());
+ 
+ 	KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_EXCP_SERR_ARM, 0) | DBG_FUNC_START,
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -59,6 +59,9 @@
+ #include <kdp/kdp.h>
+ #include <kdp/kdp_core.h>
+ #include <kern/realme_neo7_bootlog.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <kdp/kdp_internal.h>
+ #include <kdp/kdp_callout.h>
+ #include <kern/cpu_number.h>
+@@ -1254,6 +1257,9 @@
+ {
+ #pragma clang diagnostic pop
+ 
++#if DEVELOPMENT
++	realme_neo7_tp_event('P', panic_caller, reason);
++#endif
+ #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
+ 	read_lbr();
+ #endif
+@@ -1373,6 +1379,9 @@
+ void __attribute__((noinline, optnone))
+ panic_spin_forever(void)
+ {
++#if DEVELOPMENT
++	realme_neo7_tp_event('S', 0, 0);
++#endif
+ 	for (;;) {
+ #if defined(__arm__) || defined(__arm64__)
+ 		/* On arm32, which doesn't have a WFE timeout, this may not return.  But that should be OK on this path. */
+@@ -1393,6 +1402,9 @@
+ static void
+ kdp_machine_reboot_type(unsigned int type, uint64_t debugger_flags)
+ {
++#if DEVELOPMENT
++	realme_neo7_tp_event('K', type, 0);
++#endif
+ 	if ((type == kPEPanicRestartCPU) && (debugger_flags & DEBUGGER_OPTION_SKIP_PANICEND_CALLOUTS)) {
+ 		PEHaltRestart(kPEPanicRestartCPUNoCallouts);
+ 	} else {
+@@ -1649,6 +1661,9 @@
+ 	}
+ 
+ 	if (debug_boot_arg & DB_REBOOT_ALWAYS) {
++#if DEVELOPMENT
++		realme_neo7_tp_event('B', 0, 0);
++#endif
+ 		kdp_machine_reboot_type(kPEPanicRestartCPU, debugger_panic_options);
+ 	}
+ 
+@@ -1689,6 +1704,9 @@
+ 		}
+ 
+ 		/* If panic debugging is configured and we're on a dev fused device, spin for astris to connect */
++#if DEVELOPMENT
++		realme_neo7_tp_event('J', 0, 0);
++#endif
+ 		panic_spin_shmcon();
+ 	}
+ #endif /* defined(__arm64__) */
+@@ -1700,6 +1718,9 @@
+ #endif /* CONFIG_KDP_INTERACTIVE_DEBUGGING */
+ 
+ 	if (!panicDebugging) {
++#if DEVELOPMENT
++		realme_neo7_tp_event('U', 0, 0);
++#endif
+ 		kdp_machine_reboot_type(kPEPanicRestartCPU, debugger_panic_options);
+ 	}
+ 
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -361,6 +361,9 @@
+ 	}
+ 
+ 	if (type == kPEHangCPU) {
++#if DEVELOPMENT
++		realme_neo7_tp_event('G', type, 0);
++#endif
+ 		while (true) {
+ 			asm volatile ("");
+ 		}
+@@ -379,8 +382,14 @@
+ #endif
+ 
+ 	if (PE_halt_restart) {
++#if DEVELOPMENT
++		realme_neo7_tp_event('C', type, 0);
++#endif
+ 		return (*PE_halt_restart)(type);
+ 	} else {
++#if DEVELOPMENT
++		realme_neo7_tp_event('F', type, (unsigned int)-1);
++#endif
+ 		return -1;
+ 	}
+ }
+@@ -1023,6 +1032,9 @@
+ 	uint32_t          timeout = kShutdownTimeout;
+ 	static boolean_t  panic_begin_called = FALSE;
+ 
++#if DEVELOPMENT
++	realme_neo7_tp_event('R', type, 0);
++#endif
+ 	if (type == kPEHaltCPU || type == kPERestartCPU || type == kPEUPSDelayHaltCPU) {
+ 		/* If we're in the panic path, the locks and memory allocations required below
+ 		 *  could fail. So just try to reboot instead of risking a nested panic.
+@@ -1126,8 +1138,18 @@
+ 	if (gIOPlatform) {
+ 		// note that this will not necessarily halt or restart the system...
+ 		// Implementors of this function will check the type and take action accordingly
++#if DEVELOPMENT
++		realme_neo7_tp_event('D', type, 0);
++		const int tpResult = gIOPlatform->haltRestart(type);
++		realme_neo7_tp_event('V', type, (unsigned int)tpResult);
++		return tpResult;
++#else
+ 		return gIOPlatform->haltRestart(type);
++#endif
+ 	} else {
++#if DEVELOPMENT
++		realme_neo7_tp_event('N', type, (unsigned int)-1);
++#endif
+ 		return -1;
+ 	}
+ }
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -48,6 +48,9 @@
+ #include <kern/thread.h>
+ #include <kern/timer_queue.h>
+ #include <mach/machine.h>
++#if DEVELOPMENT
++#include <kern/realme_neo7_ramoops.h>
++#endif
+ #include <machine/atomic.h>
+ #include <machine/config.h>
+ #include <machine/machine_cpc.h>
+@@ -918,6 +921,9 @@
+ 		printf("CPU halted\n");
+ 		PEHaltRestart(kPEHaltCPU);
+ 	}
++#if DEVELOPMENT
++	realme_neo7_tp_event('H', (unsigned int)reboot, 0);
++#endif
+ 	while (1) {
+ 		;
+ 	}

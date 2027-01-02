@@ -45,3 +45,7 @@ realme-neo7-vg-observe.patch
 # DEVELOPMENT: follow the lockdown-mode status LF and present results, then
 # trace EARLY_BOOT through P1 and correlate the bootlog worker's first entry.
 realme-neo7-lm-observe.patch
+
+# DEVELOPMENT: bisect the Tp+ present window and record bounded exceptions,
+# panic, restart dispatch and spin evidence directly in the same pmsg ring.
+realme-neo7-tp-observe.patch
