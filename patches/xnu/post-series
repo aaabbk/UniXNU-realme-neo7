@@ -57,3 +57,7 @@ realme-neo7-mirror-exit-observe.patch
 # DEVELOPMENT: trace the two exact vnguard LF presents, their real returns
 # and callback decisions, plus writer checkpoints up to machine lockdown.
 realme-neo7-yreturn-observe.patch
+
+# DEVELOPMENT: TP mirror word count and bounded first/middle/last indices.
+# Each pmsg LF may drain writes; use x phases for exception correlation.
+realme-neo7-mirror-progress-observe.patch

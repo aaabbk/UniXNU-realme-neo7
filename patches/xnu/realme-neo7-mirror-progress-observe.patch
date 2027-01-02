@@ -1,0 +1,37 @@
+diff --git a/osfmk/console/realme_neo7_display.c b/osfmk/console/realme_neo7_display.c
+--- a/osfmk/console/realme_neo7_display.c
++++ b/osfmk/console/realme_neo7_display.c
+@@ -834,14 +834,33 @@
+ 	uint32_t words = neo7_mirror_bytes / 8U;
+ #if DEVELOPMENT
+ 	neo7_tp_step('c');
+ #if DEVELOPMENT
+ 	neo7_yr_step('c');
+ #endif
+ #endif
++#if DEVELOPMENT
++	/* TP's IRQ formatter only packs phase + u32; no IRQ read or valid bit.
++	 * Keep the ordinary loop below free of per-word checks. Only the TP
++	 * candidate takes this identical copy with at most three post-store
++	 * samples. Each pmsg LF can drain writes before the original barrier.
++	 */
++	if (neo7_tp_attempt == '0') {
++		uint32_t checkpoint = 0;
++		realme_neo7_tp_irq('0', 'w', words);
++		for (uint32_t i = 0; i < words; ++i) {
++			dst[i] = src[i];
++			if (i == checkpoint) {
++				const char point = i == 0 ? 'A' : (i + 1U == words ? 'L' : 'H');
++				realme_neo7_tp_irq('0', point, i);
++				checkpoint = i == 0 ? words / 2U : words - 1U;
++			}
++		}
++	} else
++#endif
+ 	for (uint32_t i = 0; i < words; ++i) {
+ 		dst[i] = src[i];
+ 	}
+ #if DEVELOPMENT
+ 	neo7_tp_step('z');
+ #if DEVELOPMENT
+ 	neo7_yr_step('z');
